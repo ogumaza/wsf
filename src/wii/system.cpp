@@ -9,6 +9,7 @@
 #include <optional>
 
 #include "ntdlib/dsp/memory.h"
+#include "ntdlib/flipper/machine.h"
 #include "ntdlib/ppc/cpu.h"
 #include "xsflib/bytes.h"
 
@@ -22,6 +23,8 @@ namespace
 namespace low
 {
 
+constexpr uint32_t kBi2 = 0x800000f4;
+constexpr uint32_t kDeviceCode = 0x800030e4; // the PAD's buttons at the start (0), then the DVD's device code
 constexpr uint32_t kMem1PhysicalSize = 0x80003100;
 constexpr uint32_t kMem1SimulatedSize = 0x80003104;
 constexpr uint32_t kMem1End = 0x80003108;
@@ -36,6 +39,10 @@ constexpr uint32_t kIpcBufferLo = 0x80003130;
 constexpr uint32_t kIpcBufferHi = 0x80003134;
 constexpr uint32_t kHollywoodVersion = 0x80003138;
 constexpr uint32_t kIosVersion = 0x80003140;
+constexpr uint32_t kIosHeapLo = 0x80003148;
+constexpr uint32_t kIosHeapHi = 0x8000314c;
+constexpr uint32_t kGddrVendor = 0x80003158;
+constexpr uint32_t kBootProgramMarker = 0x8000315c;
 constexpr uint32_t kGameId = 0x80003180;
 constexpr uint32_t kApplicationType = 0x80003184;
 constexpr uint32_t kRequestedIosVersion = 0x80003188;
@@ -50,15 +57,35 @@ constexpr uint32_t kMem2ArenaLo = 0x90000800;
 constexpr uint32_t kMem2ArenaHi = 0x933e0000;
 constexpr uint32_t kIpcBufferHi = 0x93400000;
 
+// MEM2's top as IOS leaves it for a title: the arena, the IPC buffer and IOS's heap.
+constexpr uint32_t kTitleMem2ArenaHi = 0x935e0000;
+constexpr uint32_t kTitleIpcBufferHi = 0x93600000;
+constexpr uint32_t kTitleIosHeapHi = 0x93620000;
+
+// The NAND boot program's copy of the parts of bi2.bin that a title's OS reads, and the one word of it that isn't 0.
+constexpr uint32_t kTitleBi2 = 0x817fe000;
+constexpr uint32_t kTitleBi2Word = 0x2c;
+
 } // namespace
 
-System::System(Disc& disc) : disc_(disc)
+System::System(Disc& disc) : disc_{&disc}
+{
+}
+
+System::System(const Title& title) : title_(&title)
 {
 }
 
 void System::Start(uint32_t entry, uint32_t ios_version)
 {
-    LoadLowMemory(ios_version);
+    if (title_)
+    {
+        LoadTitleLowMemory(ios_version);
+    }
+    else
+    {
+        LoadLowMemory(ios_version);
+    }
 
     // The CPU: the BATs that map MEM2 cached at 0x90000000 and uncached at 0xd0000000, then MEM1's and the entry point
     // (see MachineBase::StartCpu).
@@ -70,36 +97,76 @@ void System::Start(uint32_t entry, uint32_t ios_version)
     StartCpu(entry);
 }
 
+void System::Put32(uint32_t address, uint32_t value)
+{
+    xsflib::StoreBe32(memory_.At(ntdlib::dsp::ToPhysical(address), 4), value);
+}
+
 void System::LoadLowMemory(uint32_t ios_version)
 {
-    const auto put32 = [this](uint32_t address, uint32_t value)
-    {
-        xsflib::StoreBe32(memory_.At(ntdlib::dsp::ToPhysical(address), 4), value);
-    };
-
     // The part of the boot that the Wii shares with the GameCube (see MachineBase::LoadBootInfo). The header gives the
     // file system table's offset and size in units of 4 bytes.
     const auto header = LoadBootInfo({4, kMem1ArenaTop, 0x00000023, kBusClock, kCpuClock});
 
-    put32(low::kMem1PhysicalSize, ntdlib::dsp::kMem1Size);
-    put32(low::kMem1SimulatedSize, ntdlib::dsp::kMem1Size);
-    put32(low::kMem1End, kMem1ArenaTop);
-    put32(low::kMem1ArenaLo, 0);
-    put32(low::kMem1ArenaHi, kMem1ArenaTop);
-    put32(low::kMem2PhysicalSize, ntdlib::dsp::kMem2Size);
-    put32(low::kMem2SimulatedSize, ntdlib::dsp::kMem2Size);
-    put32(low::kMem2End, kIpcBufferHi);
-    put32(low::kMem2ArenaLo, kMem2ArenaLo);
-    put32(low::kMem2ArenaHi, kMem2ArenaHi);
-    put32(low::kIpcBufferLo, kMem2ArenaHi);
-    put32(low::kIpcBufferHi, kIpcBufferHi);
-    put32(low::kHollywoodVersion, 0x00000011);
-    put32(low::kIosVersion, ios_version << 16);
+    LoadIosLowMemory(ios_version, kMem2ArenaHi, kIpcBufferHi);
+    std::copy(header.begin(), header.begin() + 4, memory_.At(ntdlib::dsp::ToPhysical(low::kGameId), 4));
+    Put32(low::kApplicationType, 0x80000000);
+}
+
+void System::LoadTitleLowMemory(uint32_t ios_version)
+{
+    // The OS globals that the NAND boot program leaves: the boot program clears low memory, then writes these. There's
+    // no disc header, boot magic or file system table. The console type is 0x10000011 plus the top 4 bits of the
+    // processor interface's register 0x2c, 0x10000013 in Dolphin's memory at a title's entry. The boot program leaves
+    // the arena's top at 0 and the end of MEM1 at 0x81800000. Here both stop at 0x81700000, below WSF's driver, as for
+    // a disc. The boot program also leaves the exception handlers, threads, contexts and times of the OS that it links.
+    // The title's OS replaces them, and WSF leaves them out (docs/wsf.md, "The emulated system").
+    Put32(ntdlib::flipper::low::kMemorySize, ntdlib::dsp::kMem1Size);
+    Put32(ntdlib::flipper::low::kConsoleType, 0x10000013);
+    Put32(ntdlib::flipper::low::kArenaHi, kMem1ArenaTop);
+    Put32(ntdlib::flipper::low::kSimulatedMemorySize, ntdlib::dsp::kMem1Size);
+    Put32(low::kBi2, kTitleBi2);
+    Put32(kTitleBi2 + kTitleBi2Word, ntdlib::dsp::kMem2Size);
+    Put32(ntdlib::flipper::low::kBusClock, kBusClock);
+    Put32(ntdlib::flipper::low::kCpuClock, kCpuClock);
+    Put32(low::kDeviceCode, 0x8002);
+
+    // What IOS leaves, with its heap above the IPC buffer, the vendor of the MEM2 chips, and 0xDEADBEEF in the words
+    // between them. Then the boot program's marker in the top byte of a filler word, the title's game ID and the
+    // application type of a title (0x81).
+    LoadIosLowMemory(ios_version, kTitleMem2ArenaHi, kTitleIpcBufferHi);
+    Put32(low::kIosHeapLo, kTitleIpcBufferHi);
+    Put32(low::kIosHeapHi, kTitleIosHeapHi);
+    Put32(low::kGddrVendor, 0x0000ff01);
+    for (const uint32_t filler : {0x80003114u, 0x8000312cu, 0x8000313cu, 0x80003150u, 0x80003154u})
+    {
+        Put32(filler, 0xdeadbeef);
+    }
+
+    Put32(low::kBootProgramMarker, 0x80adbeef);
+    Put32(low::kGameId, static_cast<uint32_t>(title_->id));
+    Put32(low::kApplicationType, 0x81000000);
+}
+
+void System::LoadIosLowMemory(uint32_t ios_version, uint32_t mem2_arena_hi, uint32_t ipc_buffer_hi)
+{
+    Put32(low::kMem1PhysicalSize, ntdlib::dsp::kMem1Size);
+    Put32(low::kMem1SimulatedSize, ntdlib::dsp::kMem1Size);
+    Put32(low::kMem1End, kMem1ArenaTop);
+    Put32(low::kMem1ArenaLo, 0);
+    Put32(low::kMem1ArenaHi, kMem1ArenaTop);
+    Put32(low::kMem2PhysicalSize, ntdlib::dsp::kMem2Size);
+    Put32(low::kMem2SimulatedSize, ntdlib::dsp::kMem2Size);
+    Put32(low::kMem2End, ipc_buffer_hi);
+    Put32(low::kMem2ArenaLo, kMem2ArenaLo);
+    Put32(low::kMem2ArenaHi, mem2_arena_hi);
+    Put32(low::kIpcBufferLo, mem2_arena_hi);
+    Put32(low::kIpcBufferHi, ipc_buffer_hi);
+    Put32(low::kHollywoodVersion, 0x00000011);
+    Put32(low::kIosVersion, ios_version << 16);
     // The IOS that the game's TMD requests. The OSInit of a later SDK stops the game with OSFatal unless the running
     // IOS is that one, at that revision or later. New Play Control! Donkey Kong Jungle Beat has such an OSInit.
-    put32(low::kRequestedIosVersion, ios_version << 16);
-    std::copy(header.begin(), header.begin() + 4, memory_.At(ntdlib::dsp::ToPhysical(low::kGameId), 4));
-    put32(low::kApplicationType, 0x80000000);
+    Put32(low::kRequestedIosVersion, ios_version << 16);
 }
 
 System::Snapshot System::Save(const Snapshot* previous) const

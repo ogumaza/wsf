@@ -79,6 +79,11 @@ struct ProcessDescriptor
     static constexpr uint32_t kMagic = 0x50465357; // "WSFP"
     static constexpr uint32_t kVersion = 1;
 
+    // The version of a title's set: version 1's fields, then the title ID. The player boots such a set as a title for
+    // the Wii's NAND, with no disc. The set's files make up the title's contents. Players of WSF 1.13.0 and older
+    // accept version 1 alone, and refuse a title's set.
+    static constexpr uint32_t kTitleVersion = 2;
+
     static std::optional<ProcessDescriptor> Parse(const std::vector<uint8_t>& data);
 
     // Returns an error message for an unsupported descriptor, or no value if it is supported.
@@ -86,11 +91,15 @@ struct ProcessDescriptor
 
     std::vector<uint8_t> Serialize() const;
 
+    // Whether the set boots as a title (version 2).
+    bool IsTitle() const;
+
     uint32_t version = kVersion;
     uint32_t entry = 0x80004000; // main.dol's entry point
     uint32_t status_address = 0; // the driver's status word, or 0
     uint32_t ios_version = 0;    // the IOS that the game's TMD names (21 for IOS21)
     uint32_t flags = kFlagDspRequired;
+    uint64_t title_id = 0; // version 2: the title's ID, such as 0x000100015750414a
 };
 
 // The FILE chunk of a game-mode set that holds the partition's 0x440-byte header. The disc starts with it (docs/wsf.md,
@@ -151,6 +160,10 @@ struct DriverBlock
     // WSF 1.1.0 accepts version 1 alone.
     static constexpr uint32_t kJAudioVersion = 2;
 
+    // The block of SSD's driver (driver/ssd.c), for titles. A player of WSF 1.13.0 or older accepts versions 1 and 2
+    // alone.
+    static constexpr uint32_t kSsdVersion = 3;
+
     static constexpr uint32_t kVersionOffset = 0x04;
     static constexpr uint32_t kStatusOffset = 0x08;
     static constexpr uint32_t kSoundOffset = 0x0c;
@@ -181,7 +194,7 @@ struct SetFormat
     static constexpr xsflib::psf::DriverBlockLayout kDriverBlock{.address = DriverBlock::kAddress,
                                                                  .magic = DriverBlock::kMagic,
                                                                  .version = DriverBlock::kVersion,
-                                                                 .newest_version = DriverBlock::kJAudioVersion,
+                                                                 .newest_version = DriverBlock::kSsdVersion,
                                                                  .version_offset = DriverBlock::kVersionOffset,
                                                                  .big_endian = true};
 };
@@ -194,8 +207,8 @@ bool RequiresMoodVersion(const nw4r::ArchiveEffects& effects);
 // `descriptor` and `archive`) and the tags of the top-level file. LoadSet loads a WSF or miniWSF file with its _lib and
 // _libN chain. Paths in _lib tags are relative to the directory of the file that names them: its path up to the last of
 // `separators`. LoadSet returns an error for a set that a version 1 player can't play. That's a set whose descriptor
-// fails its Check(), or a game-mode set whose driver block has a version other than 1 (NW4R SND's driver) and 2 (the
-// JAudio drivers).
+// fails its Check(), or a game-mode set whose driver block has a version other than 1 (NW4R SND's driver), 2 (the
+// JAudio drivers) and 3 (SSD's driver).
 using LoadedSet = xsflib::psf::LoadedSet<SetFormat>;
 using xsflib::psf::LoadSet;
 

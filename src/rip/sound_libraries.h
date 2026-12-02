@@ -30,11 +30,12 @@ namespace wsf::rip
 // time for a frame.
 inline constexpr uint32_t kFrameTicks = ntdlib::flipper::kWiiBusClockHz / 4 / 60;
 
-// What differs between the two kinds of game-mode library, for the NW4R driver (BuildLibrary) and for JAudio's drivers
-// (BuildJAudioLibrary). The driver's image has its parameters filled in. It loads at `base`, and the game's `main`
-// branches to its `entry`. For a game without a TMD, the IOS is the one that the game's profile gives. The library
-// holds the disc's files at `paths`. Then it holds `files`: each is a path on the disc and the bytes that the library
-// holds for that file. A library too large for a player gets an error that ends with `too_large_advice`.
+// What differs between the kinds of game-mode library, for the NW4R driver (BuildLibrary), JAudio's drivers
+// (BuildJAudioLibrary) and SSD's driver (BuildSsdLibrary). The driver's image has its parameters filled in. It loads at
+// `base`, and the game's `main` branches to its `entry`. For a game without a TMD, the IOS is the one that the game's
+// profile gives. The library contains the disc's files at `paths`. Then it contains `files`: each is a path on the
+// disc, or in a title's archive of files, and the bytes that the library contains for that file. A library too large
+// for a player gets an error that ends with `too_large_advice`.
 struct GameLibrary
 {
     std::vector<uint8_t> driver;
@@ -47,11 +48,12 @@ struct GameLibrary
     std::string too_large_advice = {};
 };
 
-// Builds a game-mode library. It holds the game's code and data from `dol`, section by section, with the game's main
-// patched to branch to the driver. Then it holds the driver, the partition's header and the disc's files. The process
-// starts at main.dol's entry. The driver writes the status to DriverBlock. The IOS is the low word of the system
-// version in the game's TMD, or `library.ios_version` for a game without a TMD. Returns nothing and sets `error` if a
-// file can't be read, or if the program is larger than a player loads.
+// Builds a game-mode library. It contains the game's code and data from `dol`, section by section, with the game's main
+// patched to branch to the driver. Then it contains the driver, the partition's header and the disc's files. A title's
+// library contains no header, and its process descriptor has version 2 with the title's ID. The process starts at
+// main.dol's entry. The driver writes the status to DriverBlock. The IOS is the low word of the system version in the
+// game's TMD, or `library.ios_version` for a game without a TMD. Returns nothing and sets `error` if a file can't be
+// read, if a title's TMD is too short, or if the program is larger than a player loads.
 std::optional<std::vector<uint8_t>> BuildGameLibrary(const ntdlib::disc::GameFiles& game, const ntdlib::Dol& dol,
                                                      const GameLibrary& library, const Tags& tags, std::string* error);
 

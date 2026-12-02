@@ -13,10 +13,12 @@
 //
 // The devices are those that the OS and the sound code open: the state machine (/dev/stm), the NAND file system
 // (/dev/fs and its files, with the console settings), the disc drive (/dev/di) and ES (/dev/es). Opening anything else
-// fails as if it were missing.
+// fails as if it were missing. A disc game runs with its disc in the drive. A title for the NAND runs with the drive
+// empty, and ES reads the title's contents.
 
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <map>
@@ -26,6 +28,7 @@
 
 #include "ntdlib/dsp/memory.h"
 #include "ntdlib/flipper/disc.h"
+#include "ntdlib/flipper/file_disc.h"
 #include "ntdlib/ppc/cpu.h"
 #include "ntdlib/types.h"
 
@@ -34,6 +37,25 @@ namespace wsf::wii
 
 // The disc that the drive reads: the game partition's data (ntdlib::flipper).
 using Disc = ntdlib::flipper::Disc;
+
+// The disc drive: the disc in it, or none for a title. A read of an empty drive fails.
+struct Drive
+{
+    bool Read(uint64_t offset, void* out, std::size_t size) const
+    {
+        return disc != nullptr && disc->Read(offset, out, size);
+    }
+
+    Disc* disc = nullptr;
+};
+
+// A title for the Wii's NAND that runs in place of a disc game: its title ID, and its contents. ES opens the same U8
+// archive for every content index. The archive must outlive the system.
+struct Title
+{
+    uint64_t id = 0;
+    const ntdlib::flipper::FileArchive* contents = nullptr;
+};
 
 // IOS's state apart from its open devices. A snapshot of the system copies it (see Ios::Save).
 class IosState
@@ -74,7 +96,8 @@ public:
         std::map<int32_t, std::shared_ptr<const Device>> descriptors;
     };
 
-    Ios(ntdlib::dsp::WiiMemory& memory, Disc& disc, ntdlib::ppc::Cpu& cpu);
+    // A disc game's IOS with its disc in `drive` and no `title`, or a title's with `drive` empty.
+    Ios(ntdlib::dsp::WiiMemory& memory, Drive drive, const Title* title, ntdlib::ppc::Cpu& cpu);
     ~Ios();
 
     // A 32-bit register at `offset` from 0x0D000000.
@@ -106,10 +129,12 @@ private:
     bool CanSendReply() const;
 
     int32_t Open(const std::string& path);
+
     void SetIrq();
 
     ntdlib::dsp::WiiMemory& memory_;
-    Disc& disc_;
+    Drive drive_;
+    const Title* title_;
     ntdlib::ppc::Cpu& cpu_;
     std::map<int32_t, std::unique_ptr<Device>> descriptors_;
 };

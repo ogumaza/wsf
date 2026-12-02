@@ -178,6 +178,20 @@ bool ParseEffects(const std::vector<uint8_t>& data, std::size_t pos, nw4r::Archi
            ReadTracks(data, pos, effects.tracks);
 }
 
+// The error for a descriptor of `kind` ("process" or "archive") with a version other than 1 to `latest`, or nothing.
+// The message names the versions that the player supports: "versions 1 and 2", or "versions 1 to 3".
+std::optional<std::string> CheckVersions(const char* kind, uint32_t version, uint32_t latest)
+{
+    if (version >= 1 && version <= latest)
+    {
+        return std::nullopt;
+    }
+
+    const std::string supported = latest == 2 ? "versions 1 and 2" : "versions 1 to " + std::to_string(latest);
+
+    return std::string(kind) + " descriptor version " + std::to_string(version) + "; this player supports " + supported;
+}
+
 } // namespace
 
 std::optional<uint16_t> ParseTracks(std::string_view text)
@@ -338,6 +352,12 @@ std::vector<uint8_t> ProcessDescriptor::Serialize() const
     xsflib::psf::Put32(v, status_address);
     xsflib::psf::Put32(v, ios_version);
     xsflib::psf::Put32(v, flags);
+    if (IsTitle())
+    {
+        uint8_t title[8];
+        xsflib::StoreLe64(title, title_id);
+        v.insert(v.end(), std::begin(title), std::end(title));
+    }
 
     return v;
 }
@@ -356,17 +376,34 @@ std::optional<ProcessDescriptor> ProcessDescriptor::Parse(const std::vector<uint
     d.ios_version = xsflib::LoadLe32(&data[16]);
     d.flags = xsflib::LoadLe32(&data[20]);
 
+    // A title's descriptor that ends before its title ID isn't one.
+    if (d.IsTitle())
+    {
+        if (data.size() < 32)
+        {
+            return std::nullopt;
+        }
+
+        d.title_id = xsflib::LoadLe64(&data[24]);
+    }
+
     return d;
 }
 
 std::optional<std::string> ProcessDescriptor::Check() const
 {
-    if (auto err = xsflib::psf::CheckDescriptorVersion("process", version, kVersion))
+    // Version 2 has version 1's flags.
+    if (auto err = CheckVersions("process", version, kTitleVersion))
     {
         return err;
     }
 
     return xsflib::psf::CheckDescriptorFlags("process", flags, kFlagDspRequired);
+}
+
+bool ProcessDescriptor::IsTitle() const
+{
+    return version == kTitleVersion;
 }
 
 std::vector<uint8_t> ArchiveDescriptor::Serialize() const
@@ -488,9 +525,9 @@ std::optional<ArchiveDescriptor> ArchiveDescriptor::Parse(const std::vector<uint
 std::optional<std::string> ArchiveDescriptor::Check() const
 {
     // Versions 2 and 3 have version 1's flags and output modes.
-    if (version != kVersion && version != kListVersion && version != kMoodVersion)
+    if (auto err = CheckVersions("archive", version, kMoodVersion))
     {
-        return "archive descriptor version " + std::to_string(version) + "; this player supports versions 1 to 3";
+        return err;
     }
 
     if (auto err = xsflib::psf::CheckDescriptorFlags("archive", flags, kFlagDspRequired))

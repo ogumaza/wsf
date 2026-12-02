@@ -3,7 +3,7 @@
 cmake_minimum_required(VERSION 3.20)
 # Shared version for wsfrip, wsfplay, the foobar2000 component, the XMPlay plugin, Windows file properties and macOS
 # bundles (xsflib_add_version below). For a release, update it here and add notes in docs/release-notes/.
-project(wsf VERSION 1.13.0 LANGUAGES C CXX)
+project(wsf VERSION 1.14.0 LANGUAGES C CXX)
 
 # The copyright line in the version information of the programs and the plugins (xsflib_add_version).
 set(WSF_COPYRIGHT "Copyright (c) 2026 the WSF authors. MIT licence.")
@@ -55,6 +55,7 @@ target_compile_options(wsf_format PRIVATE ${WSF_WARNINGS})
 
 # The ripper: game- and archive-mode sets, the game profiles and the length analysis.
 add_library(wsf_rip STATIC
+    src/rip/analysis_set.h
     src/rip/dol_search.cpp
     src/rip/dol_search.h
     src/rip/driver_blob.h
@@ -75,9 +76,13 @@ add_library(wsf_rip STATIC
     src/rip/rip.cpp
     src/rip/rip.h
     src/rip/sound_libraries.h
+    src/rip/ssd.cpp
+    src/rip/ssd.h
+    src/rip/ssd_driver_blob.h
+    src/rip/ssd_profiles.cpp
 )
-target_link_libraries(wsf_rip PUBLIC wsf_format ntdlib::rvl_snd ntdlib::disc ntdlib::flipper ntdlib::jaudio xsflib::rip
-                              PRIVATE ntdlib::disc_containers)
+target_link_libraries(wsf_rip PUBLIC wsf_format ntdlib::rvl_snd ntdlib::disc ntdlib::dse_lengths ntdlib::dse_rip
+                              ntdlib::flipper ntdlib::jaudio xsflib::rip PRIVATE ntdlib::disc_containers)
 target_compile_options(wsf_rip PRIVATE ${WSF_WARNINGS})
 
 # The player: a set's audio, in game mode on the emulated Wii or in archive mode on the model.
@@ -105,16 +110,26 @@ add_library(wsf_jaudio_analysis STATIC src/rip/jaudio_analysis.cpp src/rip/jaudi
 target_link_libraries(wsf_jaudio_analysis PUBLIC wsf_rip PRIVATE wsf_player)
 target_compile_options(wsf_jaudio_analysis PRIVATE ${WSF_WARNINGS})
 
+# Game mode's length analysis for the titles with SSD: the model of DSE decides how a song plays, and the player gives
+# its first and last sounds.
+add_library(wsf_ssd_analysis STATIC src/rip/ssd_analysis.cpp src/rip/ssd_analysis.h)
+target_link_libraries(wsf_ssd_analysis PUBLIC wsf_rip PRIVATE wsf_player)
+target_compile_options(wsf_ssd_analysis PRIVATE ${WSF_WARNINGS})
+
 add_executable(wsfrip
     src/cli/archive_rip.cpp
     src/cli/archive_rip.h
     src/cli/jaudio_games.cpp
     src/cli/jaudio_games.h
+    src/cli/ssd_titles.cpp
+    src/cli/ssd_titles.h
     src/cli/wsfrip.cpp
     src/cli/wsfrip.h
 )
 # wsfrip rips on several threads (--jobs). glibc before 2.34 keeps threads in a separate library.
-target_link_libraries(wsfrip PRIVATE wsf_jaudio_analysis wsf_rip xsflib::cli xsflib::rip Threads::Threads)
+# xsflib::rip comes through wsf_rip. Named here as well, it would come before ntdlib's libraries that use it, and the
+# linker would get it twice.
+target_link_libraries(wsfrip PRIVATE wsf_jaudio_analysis wsf_ssd_analysis wsf_rip xsflib::cli Threads::Threads)
 target_compile_options(wsfrip PRIVATE ${WSF_WARNINGS})
 xsflib_add_version(wsfrip VERSION ${wsf_VERSION} DEFINE WSF_VERSION DESCRIPTION "WSF ripper" PRODUCT WSF
                    COPYRIGHT "${WSF_COPYRIGHT}")

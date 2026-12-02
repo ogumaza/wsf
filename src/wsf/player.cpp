@@ -48,6 +48,8 @@ void Player::Unload()
     native_effects_.reset();
     system_.reset();
     disc_.reset();
+    title_.reset();
+    contents_.reset();
     archive_.reset();
 }
 
@@ -101,10 +103,21 @@ bool Player::StartSource()
         return true;
     }
 
-    // The disc: the partition's header and the set's files.
-    disc_ = ntdlib::flipper::DiscFromFiles(set_.files, kHeaderPath, ntdlib::disc::kWiiMagicOffset,
-                                           ntdlib::disc::kWiiMagic, 4);
-    system_ = std::make_unique<wii::System>(*disc_);
+    // A disc game's disc: the partition's header and the set's files. Or a title's contents: one U8 archive of the
+    // set's files.
+    const ProcessDescriptor& d = *set_.descriptor;
+    if (d.IsTitle())
+    {
+        contents_ = ntdlib::flipper::ArchiveFromFiles(set_.files);
+        title_ = std::make_unique<wii::Title>(wii::Title{d.title_id, contents_.get()});
+        system_ = std::make_unique<wii::System>(*title_);
+    }
+    else
+    {
+        disc_ = ntdlib::flipper::DiscFromFiles(set_.files, kHeaderPath, ntdlib::disc::kWiiMagicOffset,
+                                               ntdlib::disc::kWiiMagic, 4);
+        system_ = std::make_unique<wii::System>(*disc_);
+    }
 
     // The set's memory, then the boot.
     if (!ntdlib::flipper::LoadMemChunks(system_->Memory(), set_.memory))
@@ -112,7 +125,6 @@ bool Player::StartSource()
         return Fail("a MEM chunk lies outside the Wii's memory");
     }
 
-    const ProcessDescriptor& d = *set_.descriptor;
     system_->Start(d.entry, d.ios_version);
     if (!interpret_effects_)
     {

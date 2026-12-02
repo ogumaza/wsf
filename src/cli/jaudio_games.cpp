@@ -538,19 +538,7 @@ int RipJAudioGame(const std::string& input, const fs::path& out_dir, const ntdli
         return rip::BuildJAudioMini(job.sound_id, job.waves, lib_name, tags, &job.piece_state,
                                     job.luigi ? profile->luigi_word : -1);
     };
-    const std::string source = xsflib::rip::InputPath(input).filename().string();
-    const int count = WriteSet(out_dir, names, game_name, *lib, jobs, common, build_mini, source, skipped_text);
-    if (count < 0)
-    {
-        return 1;
-    }
-
-    if (count > 0)
-    {
-        xsflib::rip::ReportOutput(out_dir);
-    }
-
-    return 0;
+    return WriteGameSet(input, out_dir, names, game_name, *lib, jobs, common, build_mini, skipped_text);
 }
 
 } // namespace wsf::cli

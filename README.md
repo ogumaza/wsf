@@ -13,11 +13,11 @@ emulated DSP, and the mixing, filtering and resampling therefore match the game.
 - **Archive mode** works with any sound archive. WSF's model of the sound player in the SDK plays the archive.
 
 `docs/wsf.md` specifies the format. Version 1 supports game mode for Wii Sports and Wii Play (both USA, revision 1), and
-for WarioWare: Smooth Moves, Mario Kart Wii, Wii Music and Animal Crossing: City Folk (all USA). Other games, WiiWare
-games and loose sound archives are ripped in archive mode. Another release of one of these games gets game mode too
-when its code matches. The European releases of all six get it that way (Wii Sports and Wii Play in revision 1), and so
-does the Japanese release of WarioWare: Smooth Moves. Archive mode follows the versions of the sound library from 2006
-(WarioWare: Smooth Moves) to 2008 (Wii Music), and three changes in later versions that `docs/wsf.md` lists.
+for WarioWare: Smooth Moves, Mario Kart Wii, Wii Music and Animal Crossing: City Folk (all USA). Other games, most
+WiiWare games and loose sound archives are ripped in archive mode. Another release of one of these games gets game mode
+too when its code matches. The European releases of all six get it that way (Wii Sports and Wii Play in revision 1), and
+so does the Japanese release of WarioWare: Smooth Moves. Archive mode follows the versions of the sound library from
+2006 (WarioWare: Smooth Moves) to 2008 (Wii Music), and three changes in later versions that `docs/wsf.md` lists.
 
 Mega Man 9 (WiiWare) plays each piece of its music as four sequences, one for each channel of the NES's sound chip.
 `wsfrip` rips each piece as one `.miniwsf`, and like the game, the `.miniwsf` starts the four together. In some views,
@@ -128,6 +128,12 @@ other floor and for each other part of the music of a boss. Two parts of the mus
 plays only while a captain stands near the boss. They get one more variant each, labelled `-near`. The streamed music
 (`.ast`) isn't ripped. Like the rips of Twilight Princess, these require a player newer than WSF 1.1.0.
 
+Game mode also plays four WiiWare games from Japan whose sound library is SSD, a sequencer that plays DSE files: Line
+Attack Heroes and the three Pokémon Fushigi no Dungeon games (Ikuzo! Arashi no Bōkendan, Mezase! Hikari no Bōkendan and
+Susume! Honō no Bōkendan). `wsfrip` rips their music from the unpacked title: the 28 songs of Line Attack Heroes, and 46
+of the 47 songs of each Pokémon game. The 47th never sounds. Their sound effects aren't ripped yet. Archive mode doesn't
+play SSD, and `wsfrip` stops with an error for any other SSD title. Players of WSF 1.13.0 and older refuse these rips.
+
 ## Tools
 
 | Tool | Description |
@@ -142,14 +148,14 @@ WDF, whole or split into pieces. The game partition must be stored decrypted. NK
 way. A plain ISO dump, and a WBFS, CISO, GCZ or WDF made from one, store it encrypted. Dolphin's Convert File makes an
 RVZ from any of them without losing data.
 
-`wsfrip` rips titles (WiiWare games and channels) in archive mode only. A WAD contains the contents of a title
-encrypted, and `wsfrip` rejects it. Give `wsfrip` a folder with the title's TMD and its decrypted contents instead. A
-WAD unpacker that decrypts the contents writes such a folder. The NAND of a Wii keeps each installed title in one:
-`title/00010001/<ID>/content` for a WiiWare game and `title/00010002/<ID>/content` for a channel. `<ID>` is the last 8
-hex digits of the title ID. Dolphin installs a WAD in its NAND with Tools > Install WAD. The folder of a WiiWare game is
-then under `Wii/title/00010001` in Dolphin's user folder, and the folder of a channel under `Wii/title/00010002`.
-`wsfrip` reads the contents named by their index or by their content ID. A content that doesn't match its SHA-1 in the
-TMD is rejected as encrypted or damaged.
+`wsfrip` rips titles (WiiWare games and channels) in archive mode. The four SSD games above are the exception: they rip
+in game mode. A WAD contains the contents of a title encrypted, and `wsfrip` rejects it. Give `wsfrip` a folder with the
+title's TMD and its decrypted contents instead. A WAD unpacker that decrypts the contents writes such a folder. The NAND
+of a Wii keeps each installed title in one: `title/00010001/<ID>/content` for a WiiWare game and
+`title/00010002/<ID>/content` for a channel. `<ID>` is the last 8 hex digits of the title ID. Dolphin installs a WAD in
+its NAND with Tools > Install WAD. The folder of a WiiWare game is then under `Wii/title/00010001` in Dolphin's user
+folder, and the folder of a channel under `Wii/title/00010002`. `wsfrip` reads the contents named by their index or by
+their content ID. A content that doesn't match its SHA-1 in the TMD is rejected as encrypted or damaged.
 
 Both tools accept multiple inputs and continue if one fails. A nonexistent input path stops the command before it writes
 any files. For example, `wsfrip game.rvz` writes `game_wsf/`. `wsfplay game_wsf/*/*.miniwsf` then renders every sequence
@@ -251,6 +257,10 @@ Princess and Link's Crossbow Training), `jungle_beat_driver_blob.h` (New Play Co
 `pikmin_driver_blob.h` (New Play Control! Pikmin), `pikmin2_driver_blob.h` (New Play Control! Pikmin 2),
 `galaxy_driver_blob.h` (Super Mario Galaxy) and `galaxy2_driver_blob.h` (Super Mario Galaxy 2). Building WSF itself
 requires no PowerPC toolchain.
+
+## Credits
+
+The credits for the code that WSF builds on are in the READMEs of its libraries.
 
 ## Licence
 

@@ -13,6 +13,7 @@
 
 #include "ntdlib/disc/containers.h"
 #include "ntdlib/disc/image.h"
+#include "ntdlib/disc/tmd.h"
 #include "ntdlib/dol.h"
 #include "ntdlib/ppc/branch.h"
 #include "xsflib/bytes.h"
@@ -59,8 +60,12 @@ std::optional<std::vector<uint8_t>> BuildGameLibrary(const ntdlib::disc::GameFil
     xsflib::StoreBe32(branch, ntdlib::ppc::Branch(library.main, library.entry));
     program.AddMemory(library.main, branch, sizeof(branch));
 
-    // The partition's header and the disc's files.
-    program.AddFile(kHeaderPath, game.boot);
+    // A disc's partition header and the disc's files, or a title's files.
+    if (!game.IsTitle())
+    {
+        program.AddFile(kHeaderPath, game.boot);
+    }
+
     std::vector<uint8_t> bytes;
     for (const std::string& path : library.paths)
     {
@@ -82,12 +87,22 @@ std::optional<std::vector<uint8_t>> BuildGameLibrary(const ntdlib::disc::GameFil
         return LibraryError(error, *too_large + " " + library.too_large_advice);
     }
 
-    constexpr std::size_t kTmdIosOffset = 0x188;
+    // A title boots as a title, with its ID (docs/wsf.md, "Process descriptor").
     ProcessDescriptor process;
     process.entry = dol.Entry();
     process.status_address = DriverBlock::kAddress + DriverBlock::kStatusOffset;
-    process.ios_version =
-        game.tmd.size() >= kTmdIosOffset + 4 ? xsflib::LoadBe32(&game.tmd[kTmdIosOffset]) : library.ios_version;
+    process.ios_version = ntdlib::disc::TmdIos(game.tmd).value_or(library.ios_version);
+    if (game.IsTitle())
+    {
+        const std::optional<uint64_t> title_id = ntdlib::disc::TmdTitleId(game.tmd);
+        if (!title_id)
+        {
+            return LibraryError(error, "the title's TMD is too short");
+        }
+
+        process.version = ProcessDescriptor::kTitleVersion;
+        process.title_id = *title_id;
+    }
 
     return xsflib::psf::WritePsf(kPsfVersionWsf, process.Serialize(), program.Data(), tags);
 }

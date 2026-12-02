@@ -19,6 +19,7 @@
 #include "ntdlib/jaudio/jungle_beat_states.h"
 #include "ntdlib/ppc/cpu.h"
 
+#include "rip/analysis_set.h"
 #include "wii/system.h"
 #include "wsf/format.h"
 #include "wsf/player.h"
@@ -27,10 +28,6 @@ namespace wsf::rip
 {
 namespace
 {
-
-// The names of the set's files, for the player's reader.
-constexpr char kLibName[] = "analysis.wsflib";
-constexpr char kMiniName[] = "analysis.miniwsf";
 
 // WSF's player as the machine that ntdlib's analysis watches: its output, the emulated Wii's memory at CPU addresses,
 // and its CPU. For sound `sound_id`.
@@ -119,24 +116,10 @@ std::optional<xsflib::rip::Timing> PlayAndWatch(const std::vector<uint8_t>& libr
                                                 std::string* start_error, const ntdlib::flipper::z2::PieceState* state,
                                                 bool luigi, xsflib::rip::Limit limit)
 {
-    // The reader copies the library straight into the player's set. A copy in a map of files first would hold a
-    // second copy of the library for each analysis that runs.
     const std::vector<uint8_t> mini =
-        BuildJAudioMini(sound_id, waves, kLibName, {}, state, luigi ? profile.luigi_word : -1);
-    const FileReader reader = [&library, &mini](const std::string& path, std::vector<uint8_t>& data)
-    {
-        if (path != kLibName && path != kMiniName)
-        {
-            return false;
-        }
-
-        data = path == kLibName ? library : mini;
-
-        return true;
-    };
-
+        BuildJAudioMini(sound_id, waves, kAnalysisLibName, {}, state, luigi ? profile.luigi_word : -1);
     Player player;
-    if (!player.Load(kMiniName, reader) || !player.Start() || !player.GameSystem())
+    if (!player.Load(kAnalysisMiniName, AnalysisSetReader(library, mini)) || !player.Start() || !player.GameSystem())
     {
         if (start_error)
         {

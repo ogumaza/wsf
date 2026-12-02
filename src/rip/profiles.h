@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "ntdlib/disc/game.h"
+#include "ntdlib/dol.h"
 #include "ntdlib/rsar/formats.h"
 #include "ntdlib/rvl/axfx/axfx.h"
 #include "ntdlib/rvl/snd/effect_setup.h"
@@ -25,12 +26,14 @@ namespace wsf::rip
 
 // A function's code, to find the function in another main.dol: its length up to its first blr, its first word and an
 // FNV-1a hash of its words, each with the fields that the linker fills in cleared (branch targets, and the immediates
-// of addis and of the loads, stores and adds that don't address the stack).
+// of addis and of the loads, stores and adds that don't address the stack). With `constants`, the immediates of the
+// adds without a base register (li) stay: the signature then covers the constants that the function passes.
 struct FunctionSignature
 {
     uint32_t size = 0;
     uint32_t first = 0;
     uint64_t hash = 0;
+    bool constants = false;
 };
 
 // The functions of a profile that have signatures: those from ai_init to update. main has none (see DeriveProfile).
@@ -69,6 +72,10 @@ bool SameGame(const std::string& game_id, const std::string& other_id);
 // of the game (see SameGame). The main.dols of a game's releases link the same functions at other addresses (see
 // DeriveProfile). Returns nothing if neither profile exists.
 std::optional<GameProfile> FindProfile(const ntdlib::disc::GameFiles& game);
+
+// The game's main in `dol`: the function that __start, at the entry point, calls just before it branches to exit.
+// Returns nothing if __start has no such call within 400 words.
+std::optional<uint32_t> FindMain(const ntdlib::Dol& dol);
 
 // Finds `source`'s functions in `dol` by their signatures. A small function can match in several places. The functions
 // of a library move together. The offset of the nearest function that matched once therefore picks the place. Returns

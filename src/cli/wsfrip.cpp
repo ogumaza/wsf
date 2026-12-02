@@ -6,14 +6,14 @@
 //   <input>          a Wii disc image with a decrypted game partition (NKit ISO or GCZ, RVZ, WIA, or an ISO, GCZ, WBFS,
 //                    CISO or WDF made from one), an extracted disc, an unpacked WiiWare title (a folder with the
 //                    title's TMD and decrypted contents), or a sound archive (.brsar). A title rips in archive mode
-//                    only. A game whose sound library is JAudio (JAudio1 or JAudio2) rips in game mode only, and
-//                    requires a driver profile.
+//                    only, unless its music plays on SSD. A title with SSD, and a game whose sound library is JAudio
+//                    (JAudio1 or JAudio2), rip in game mode only, and require a driver profile.
 //                    A main.dol among the inputs isn't ripped. The sound archives among the inputs take AX's microcode
 //                    and the build of NW4R SND from it.
 //   -o, --output DIR the folder for the rips (default: a folder next to each input, named after the input with "_wsf"
 //                    added)
-//   --list           list the game's sound archives, or a JAudio game's sounds (and a JAudio2 game's sections), and
-//                    whether it has a driver profile, then stop
+//   --list           list the game's sound archives, a JAudio game's sounds (and a JAudio2 game's sections) or the
+//                    songs of a title with SSD, and whether it has a driver profile, then stop
 //   --mode game|archive
 //                    game mode runs the game's code and requires a driver profile for the game (src/rip/profiles.h).
 //                    It's the default when a profile exists. Archive mode plays the sound archives with WSF's model of
@@ -34,7 +34,7 @@
 //   --only REGEX     rip only sounds whose label matches (ECMAScript regex)
 //   --bgm            rip only the music (ntdlib::rsar::IsMusic): sequences labelled as BGM, or that play on a music
 //                    player. In a JAudio2 game, the sounds labelled as BGM or in the section named BGM. In a JAudio1
-//                    game, every piece of music.
+//                    game, every piece of music. In a title with SSD, every song.
 //   --no-length      skip length analysis (no length or fade tags, only the sequences at a volume of 0 are found to
 //                    make no sound, and every JAudio sound is taken to start)
 //   --jobs N         the number of length analyses run in parallel (default: the number of CPU threads, at most 8 in a
@@ -45,10 +45,10 @@
 //
 // Each of a game's sound archives gets a separate folder in the output folder. The folder is named after the archive.
 // Where two of the game's archives have the same name, the names of the folders above them are added. A JAudio game's
-// sounds make one set, in the output folder. Sequences whose data isn't all there are listed and skipped. So are those
-// that make no sound: those whose volume in the archive is 0, and those that the length analysis finds never sound. The
-// inputs are ripped one after another. An input that fails doesn't stop the rest. Files dropped on the program become
-// inputs.
+// sounds make one set, in the output folder, and so do the songs of a title with SSD. Sequences whose data isn't all
+// there are listed and skipped. So are those that make no sound: those whose volume in the archive is 0, and those that
+// the length analysis finds never sound. The inputs are ripped one after another. An input that fails doesn't stop the
+// rest. Files dropped on the program become inputs.
 
 #include "cli/wsfrip.h"
 
@@ -83,6 +83,7 @@
 
 #include "cli/archive_rip.h"
 #include "cli/jaudio_games.h"
+#include "cli/ssd_titles.h"
 #include "rip/jaudio.h"
 #include "rip/profiles.h"
 #include "wsf/format.h"
@@ -113,16 +114,17 @@ constexpr char kArchiveModeChosenNotice[] =
     "      game's code. The DSP still runs the game's AX microcode. For exact rips of this game,\n"
     "      leave out --mode archive.\n";
 
-// The notice for a title. Game mode emulates a disc. A title's game reads its contents from the Wii's NAND instead.
+// The notice for a title with NW4R SND. Only the titles with SSD have driver profiles (rip/ssd.h).
 constexpr char kTitleNotice[] =
-    "note: a title, such as a WiiWare game or a channel, rips in archive mode only. WSF's model\n"
-    "      of the SDK's sound player plays the sounds instead of the title's code. The DSP still\n"
-    "      runs the title's AX microcode.\n";
+    "note: a title, such as a WiiWare game or a channel, rips in archive mode only, unless its\n"
+    "      music plays on SSD. WSF's model of the SDK's sound player plays the sounds instead of\n"
+    "      the title's code. The DSP still runs the title's AX microcode.\n";
 
-// What --list says, and what a rip's error says, about a game with neither kind of sound archive that WSF reads.
-// Such a game holds nothing that WSF rips.
+// What --list says, and what a rip's error says, about a game with none of the sound files that WSF reads. Such a game
+// contains nothing that WSF rips.
 constexpr char kNoSoundArchive[] =
-    "the game has no sound archive that WSF reads: no NW4R SND archive (.brsar) and no JAudio2 start-up archive";
+    "the game has no sound files that WSF reads: no NW4R SND archive (.brsar), no JAudio2 "
+    "start-up archive and no SSD song (smdb)";
 
 constexpr char kUsage[] =
     "usage: wsfrip [options] <input> [<input> ...]\n"
@@ -133,17 +135,18 @@ constexpr char kUsage[] =
     "channel) or a sound archive (.brsar). The game partition of a disc image or extracted disc\n"
     "must be stored decrypted. NKit, RVZ and WIA images store it that way. An unpacked title is a\n"
     "folder with the title's TMD (.tmd) and its decrypted contents (.app). A title rips in archive\n"
-    "mode only. A game whose sound library is JAudio rips in game mode only. A sound archive\n"
-    "requires the main.dol of its game. The ripper takes AX's microcode and the build of the sound\n"
-    "library from it. Give the main.dol with the archive or put it in the archive's folder. A\n"
-    "WiiWare game or a channel has no main.dol. Give its unpacked title with --microcode instead.\n"
-    "You can also drop files on the program. Sequences that make no sound, and those whose data\n"
-    "isn't all there, are listed and skipped.\n"
+    "mode only, unless its music plays on SSD. A game whose sound library is JAudio, and a title\n"
+    "with SSD, rip in game mode only. A sound archive requires the main.dol of its game. The\n"
+    "ripper takes AX's microcode and the build of the sound library from it. Give the main.dol\n"
+    "with the archive or put it in the archive's folder. A WiiWare game or a channel has no\n"
+    "main.dol. Give its unpacked title with --microcode instead. You can also drop files on the\n"
+    "program. Sequences that make no sound, and those whose data isn't all there, are listed and\n"
+    "skipped.\n"
     "\n"
     "options:\n"
     "  -o, --output DIR     put the rips in DIR\n"
-    "  --list               list a game's sound archives, or a JAudio game's sounds, and whether\n"
-    "                       it has a driver profile, then stop\n"
+    "  --list               list a game's sound archives, a JAudio game's sounds or the songs of a\n"
+    "                       title with SSD, and whether it has a driver profile, then stop\n"
     "  --mode game|archive  game mode runs the game's code and requires a driver profile for the\n"
     "                       game. It's the default when a profile exists. Archive mode plays the\n"
     "                       sound archives with WSF's model of the SDK's sound player.\n"
@@ -165,7 +168,7 @@ constexpr char kUsage[] =
     "  --bgm                rip only the music: sequences labelled as BGM, or that play on a player\n"
     "                       named for music (BGM, MUSIC, SONG or FANFARE). In a JAudio2 game, the\n"
     "                       sounds labelled as BGM or in the section named BGM. In a JAudio1\n"
-    "                       game, the pieces of music.\n"
+    "                       game, the pieces of music. In a title with SSD, every song.\n"
     "  --no-length          skip length analysis and omit length and fade tags. The analysis also\n"
     "                       finds the sequences that make no sound, and the JAudio sounds that\n"
     "                       can't start. Without it, only the sequences at a volume of 0 are\n"
@@ -277,7 +280,7 @@ void ListGame(const ntdlib::disc::GameFiles& game, const rip::GameProfile* profi
     }
     else if (game.IsTitle())
     {
-        std::fprintf(stderr, "a title rips in archive mode only\n");
+        std::fprintf(stderr, "a title rips in archive mode only, unless its music plays on SSD\n");
     }
     else if (profile)
     {
@@ -479,10 +482,19 @@ int RipGame(const std::string& input, const fs::path& out_dir, const Options& o,
 
     std::fprintf(stderr, "%s, \"%s\" (%s)\n", game.GameId().c_str(), game.Title().c_str(), game.source.c_str());
 
-    // Only archive mode rips a title. The ripper looks up no driver profile for one. A disc with a JAudio profile is a
-    // JAudio game. So is a disc that has no profile for NW4R SND and holds JAudio2's start-up archive. The sound
-    // archives of NW4R SND on such a disc, like the Home Button menu's archive, aren't the game's music.
+    // A title whose music plays on SSD rips in game mode (RipSsdTitle). Only archive mode rips any other title. The
+    // ripper looks up no driver profile of NW4R SND for one. A disc with a JAudio profile is a JAudio game. So is a
+    // disc that has no profile for NW4R SND and holds JAudio2's start-up archive. The sound archives of NW4R SND on
+    // such a disc, like the Home Button menu's archive, aren't the game's music.
     const bool title = game.IsTitle();
+    if (title)
+    {
+        if (const std::optional<int> ssd = RipSsdTitle(input, out_dir, game, o, registries))
+        {
+            return *ssd;
+        }
+    }
+
     const std::optional<int> jaudio = title ? std::nullopt : RipProfiledJAudioGame(input, out_dir, game, o, registries);
     if (jaudio)
     {
@@ -509,7 +521,9 @@ int RipGame(const std::string& input, const fs::path& out_dir, const Options& o,
 
     if (title && o.mode == "game")
     {
-        std::fprintf(stderr, "error: a title rips in archive mode only. Leave out --mode game.\n");
+        std::fprintf(stderr,
+                     "error: a title rips in archive mode only, unless its music plays on SSD. Leave out "
+                     "--mode game.\n");
         return 2;
     }
 

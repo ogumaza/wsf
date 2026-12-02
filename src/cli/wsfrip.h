@@ -21,6 +21,7 @@
 #include "xsflib/psf/psf.h"
 #include "xsflib/rip/file_names.h"
 #include "xsflib/rip/length_tags.h"
+#include "xsflib/rip/tool.h"
 
 #include "rip/profiles.h"
 #include "wsf/format.h"
@@ -161,6 +162,28 @@ int WriteSet(const std::filesystem::path& out_dir, xsflib::rip::FileNames& names
     }
 
     return count;
+}
+
+// Writes the set of a game-mode rip of `input` (WriteSet, with the input's file name as its source), and names the
+// output folder when the rip wrote a mini. Returns the exit code: 1 after an error, else 0.
+template <typename J, typename Build>
+int WriteGameSet(const std::string& input, const std::filesystem::path& out_dir, xsflib::rip::FileNames& names,
+                 const std::string& lib_base, const std::vector<uint8_t>& lib, const std::vector<J>& jobs,
+                 const Tags& tags, const Build& build, const std::string& skipped_text)
+{
+    const std::string source = xsflib::rip::InputPath(input).filename().string();
+    const int count = WriteSet(out_dir, names, lib_base, lib, jobs, tags, build, source, skipped_text);
+    if (count < 0)
+    {
+        return 1;
+    }
+
+    if (count > 0)
+    {
+        xsflib::rip::ReportOutput(out_dir);
+    }
+
+    return 0;
 }
 
 // The profile in `profiles` of another release of the game with `game_id` (see rip::SameGame), or nullptr.

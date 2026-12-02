@@ -99,14 +99,19 @@ loaded file must have a descriptor. The last descriptor in loading order takes e
 
 ```
 0x00  u32  magic "WSFP"
-0x04  u32  descriptor version (1)
-0x08  u32  entry point: main.dol's, a cached address
+0x04  u32  descriptor version (1 for a disc game, 2 for a title)
+0x08  u32  entry point: main.dol's, or a title's main program's, a cached address
 0x0C  u32  address of the driver's status word (0 if none)
 0x10  u32  the IOS the game runs on, as its title's low word (21 for IOS21)
-0x14  u32  flags: bit 0 = the DSP is required; version 1 has no other flags
+0x14  u32  flags: bit 0 = the DSP is required; versions 1 and 2 have no other flags
+0x18  u64  version 2: the title ID (0x000100015750414A)
 ```
 
-A version 1 player rejects process descriptors with a different version or flags other than 1 (only bit 0 set).
+Version 1 boots a disc game. Version 2 boots a title for the Wii's NAND, such as a WiiWare game: the set's `FILE`
+chunks make up the title's contents, not a disc (see "The emulated system"). A version 2 descriptor that ends before
+its title ID isn't a descriptor. A player rejects process descriptors of another version, and flags other than 1
+(only bit 0 set). Players of WSF 1.13.0 and older accept version 1 alone. They refuse a title's set with the message
+"process descriptor version 2; this player supports version 1". Later players accept versions 1 and 2.
 
 ### Archive descriptor (archive mode)
 
@@ -174,7 +179,7 @@ its mood. Later players accept versions 1 to 3, and reject any other.
 
 ## The emulated system (game mode)
 
-A version 1 player provides:
+A player provides:
 
 - **The CPU.** Broadway at 729 MHz, one cycle per instruction. Its time base and decrementer count at a quarter of the
   243 MHz bus clock. The CPU starts at the descriptor's entry point with floating point enabled and address translation
@@ -188,9 +193,29 @@ A version 1 player provides:
   0x933E0000) and the IOS version at 0x80003140. Since WSF 1.4.0, 0x80003188 contains the IOS that the game's TMD
   requests, with the same version. The OSInit of a later SDK stops the game unless the two words match. Players before
   1.4.0 leave 0x80003188 at 0. They can't start the rips of New Play Control! Donkey Kong Jungle Beat.
+- **A title's memory.** With a process descriptor of version 2, low memory contains what the SDK's NAND boot program
+  leaves before it starts the title's main program. The boot program clears low memory first. It then writes the
+  memory sizes, the console type 0x10000013 (0x10000011 plus the top 4 bits of the processor interface's register
+  0x2C), the bus and CPU clocks, a copy of the parts of bi2.bin that the OS reads at 0x817FE000 (its address at
+  0x800000F4, and the word 0x04000000 at 0x817FE02C), and the DVD device code 0x8002 at 0x800030E6. IOS's words follow:
+  the sizes and arenas of MEM1 and MEM2 (MEM2's arena from 0x90000800 to 0x935E0000, the IPC buffer to 0x93600000 and
+  IOS's heap to 0x93620000), the Hollywood version, the IOS version, the vendor of MEM2's chips (0xFF01 at 0x80003158)
+  and 0xDEADBEEF in the unused words between them. Then come the boot program's marker (0x80 at 0x8000315C), the game
+  ID (the title ID's last 4 bytes) at 0x80003180, the application type of a title (0x81 at 0x80003184) and the IOS
+  that the title requests at 0x80003188. There's no disc header, boot magic or file system table. The OS arena's top
+  and the end of MEM1 are 0x81700000, below the driver. The boot program leaves 0 and 0x81800000 there. The IOS
+  versions have revision 0, like a disc game's. A player leaves out what the OS in the boot program leaves: the
+  exception and interrupt handlers, threads, contexts and EXI probe times, the time of the boot and the debugger hook.
+  The title's OS replaces them.
+- **A title's driver area.** In a set with a process descriptor of version 2, the driver and its data may use MEM1
+  from 0x81700000 up to 0x817FE000. The player owns 0x817FE000 to 0x81800000: it writes the copy of bi2.bin there,
+  and its address at 0x800000F4, after it loads the `MEM` chunks.
 - **The disc.** A game partition made of the set's files: `sys/boot.bin`, the partition's 0x440-byte header, then a file
   system table generated from the paths of the other `FILE` chunks, and their data. The game reads it through IOS's disc
   drive device.
+- **A title's contents.** With a process descriptor of version 2, the drive is empty. The set's `FILE` chunks make up one
+  U8 archive: a 0x20-byte header, a file system table generated from their paths, and their data, each file at a
+  multiple of 32 bytes. The title reads its contents through ES. ES opens that archive for every content index.
 - **Hollywood.** The processor interface's interrupt cause and mask registers drive the CPU's external interrupt. The
   DSP interface (physical 0x0C005000) has the mailboxes, the DSP control register, the ARAM DMA (to MEM2) and the audio
   interface's DMA. The DSP's documentation describes these. The DSP runs one slice behind the CPU. Every 12,600 CPU
@@ -201,7 +226,8 @@ A version 1 player provides:
 - **IOS.** Requests come through Hollywood's IPC registers. IOS acknowledges them after 1,000 CPU cycles and answers
   after 20,000. The devices: `/dev/stm/immediate` and `/dev/stm/eventhook` (the event hook never fires), `/dev/fs` and
   the NAND files, with `/shared2/sys/SYSCONF` containing stereo sound and default settings, `/dev/di` (the disc) and
-  `/dev/es` (the game's title ID). Other devices are missing. The disc is a single-layer disc. Its drive rejects two
+  `/dev/es` (the game's title ID, and a title's contents: OpenContent, ReadContent, SeekContent and CloseContent, with
+  the position of each open content). Other devices are missing. The disc is a single-layer disc. Its drive rejects two
   requests that a retail drive rejects and that the SDK's start-up code checks for: an unencrypted read past the disc's
   end ("logical block address out of range", 0x052100) and a ReportKey ("invalid command", 0x052000). RequestError then
   returns those errors.
@@ -969,7 +995,8 @@ patches the block from 0xDC to the end of 0x270's effects instead (a 468-byte `M
 whose tracks the game silences, it patches 0x2B8 (a 4-byte `MEM` chunk at 0x817002C8). For a sound whose variables the
 game sets, it patches 0x2C0 to 0x2E3 (a 36-byte `MEM` chunk at 0x817002D0). After applying all `MEM` chunks, a player
 checks the driver block. If the block has the expected magic, the player rejects a version that it doesn't support.
-Players of WSF 1.1.0 and older support version 1 alone. Later players support versions 1 and 2.
+Players of WSF 1.1.0 and older support version 1 alone. Players from 1.2.0 to 1.13.0 support versions 1 and 2. Later
+players support versions 1 to 3.
 
 The driver starts the audio interface and AX, opens the archive on the disc and sets up the sound archive player. It
 loads the group (and the bank's group, if there is one) into a sound heap. Then it starts the sound system of
@@ -1293,6 +1320,40 @@ the sound the way the driver of Super Mario Galaxy does, and it sets a later sta
 the low byte of the status names the step: 1 the header of the block, 2 the game's heaps, 4 the stand-ins, 5 the audio
 system, 6 the wave groups, 7 the start of the sound. Each of step 6's two waits gives up after 600 frames.
 
+### SSD's driver (version 3)
+
+Game-mode rips of WiiWare titles whose sound library is SSD contain the driver `driver/ssd.c`: Line Attack Heroes and
+the three Pokémon Fushigi no Dungeon WiiWare games. SSD is a sequencer that plays DSE files (`smdb` songs and `swdb`
+wave banks) on AX. Such a set boots as a title, with a process descriptor of version 2. The driver loads at the same
+address, and its block has the same place and magic. Its version is 3. Players of WSF 1.13.0 and older refuse such a set
+at its process descriptor, with "process descriptor version 2; this player supports version 1". The block:
+
+```
+0x00   u32  magic "WSFD"
+0x04   u32  version (3)
+0x08   u32  status: the same as version 1's
+0x0C   32   the path of the song's file in the set, with its NUL
+0x2C   16   SSD's sequence parameters at the song's start: four words, as the title passes them
+0x3C   u32  the number of wave banks to load, at most 4
+0x40   128  the paths of the wave banks' files in the set, 32 bytes each, in the order of loading
+0xC0   ...  the title's content of game files, the addresses of the title's functions and the values that the title
+            passes to them (24 words), the title's calls of SSD before its music (a count in the last of the 24 words,
+            then 8 calls of 5 words: the function, three arguments and a mask of the arguments passed by pointer), and
+            SSD's functions for the song (6 words), in the order of driver/ssd.c's Params
+```
+
+A `.miniwsf` patches the song's path and its start (a 48-byte `MEM` chunk at 0x8170001C). The set's `FILE` chunks form
+the U8 archive that every content of the title reads (see "The emulated system"). The driver repeats what the title does
+for sound with the title's functions: it starts the audio interface and AX with the title's arguments, opens the title's
+content of game files with the CNT library, and starts SSD with the title's start-up settings: its heap, and its main
+thread and its voices where the title sets them. It then makes the title's calls of SSD that come before the music: the
+output mode, the effect on the aux bus, the volumes of the output groups and the pause mask. It reads each wave bank and
+the song whole through CNT, adds them to SSD and starts the song with the title's parameters. The title's loaders above
+SSD don't run: they only read files. AXFX allocates the effect's buffers through the driver, from the OS arena. SSD's
+thread plays the song, and a frame callback of the driver sets the status to 2 when the song has stopped. On an error,
+the low byte of the status names the step: 1 the header of the block, 2 the content's handle, 3 SSD's start-up, 4 a wave
+bank, 5 the song, 6 the start of the song, 7 an allocation that would reach the driver at 0x81700000.
+
 ## Tags
 
 The standard PSF tags apply: `title`, `artist`, `game`, `year`, `genre`, `comment`, `copyright`, `length`, `fade`,
@@ -1334,8 +1395,9 @@ count from the first sound: the first sample that isn't 0 on either channel of w
 `wsfrip` builds sets from a Wii disc image, an extracted disc, an unpacked title (see "WiiWare titles") or a sound
 archive (`.brsar`). The game partition of the image must be stored decrypted. NKit, RVZ and WIA images store it that
 way. An encrypted partition is rejected. `wsfrip --list` shows a game's sound archives. A game with a driver profile is
-ripped in game mode. Anything else is ripped in archive mode. `--mode` overrides the choice. A game with neither a sound
-archive of NW4R SND nor JAudio2's start-up archive contains nothing that WSF rips. `wsfrip` stops with an error for it.
+ripped in game mode. Anything else is ripped in archive mode. `--mode` overrides the choice. A game without a sound
+archive of NW4R SND, a start-up archive of JAudio2 or a song of SSD contains nothing that WSF rips. `wsfrip` stops with
+an error for it.
 `wsfrip --list` says the same. The rips go in a folder next to the input. The folder has the input's name with `_wsf`
 added. `-o` names another folder instead. Each sound archive of a game gets a separate folder there, with the name of
 the archive. Where two archives of a game have the same name, their folder names start with the names of their parent
@@ -1572,6 +1634,36 @@ The length analysis is the one for JAudio2, with the rules of JAudio1's sequence
 its conductor picks the phrases at random. The polls of the game in the root track hold back every loop, and the piece
 plays to the limit.
 
+### Game mode for SSD titles
+
+Only game mode plays SSD. A title whose files contain songs of SSD (`smdb` files, the big-endian DSE of the Wii) rips
+with SSD's driver (see "SSD's driver (version 3)"). Four titles have a driver profile: Line Attack Heroes and the three
+Pokémon Fushigi no Dungeon WiiWare games. The profiles of Line Attack Heroes and of Ikuzo! Arashi no Bōkendan come from
+their code. The profiles of Mezase! Hikari no Bōkendan and Susume! Honō no Bōkendan come from Arashi no Bōkendan's, by
+the signatures of its functions, as for another release of a game (see "Game mode"). The profile names the two titles by
+their game IDs. The signatures of the functions that start SSD and its songs keep the constants that `li` loads. A
+derived title's functions are therefore found only where its code makes the same calls. The values that each title
+passes SSD come from ntdlib's setup of the title (`rvl/snd/ssd_setups.h`), found by the SHA-1 of its main program. The
+length analysis plays each song on as many voices as the setup gives SSD, from the setup's start. `wsfrip` stops with an
+error for an SSD title without a profile, and for `--mode archive`, `--archive` and the options of archive mode.
+
+The ripper finds the title's DSE files by their headers: `smdb` songs, `swdb` wave banks and `sedb` effect banks. The
+titles keep them inside packs. The ripper reads the packs and decompresses the files in them. Each song gets the wave
+banks that SSD loads for it. Every song is music, and `--bgm` selects them all. `--only` matches the name of the song's
+file without its extension. The effect banks aren't ripped.
+
+The `.wsflib` contains the title's main program with `main` patched, the driver with the profile, and a process
+descriptor of version 2. The wave banks and every song of the rip are `FILE` chunks. A `FILE` chunk's path is the file's
+name, without its folders. A `.miniwsf` names its song and the values that the title passes as it starts a song: the
+flags 0x104 and a volume of 127 with no fade (126 in Line Attack Heroes). `title` and `wsf_sound` are the name of the
+song's file without its extension.
+
+SSD runs one tick in each AX frame of 3 ms. ntdlib's model of DSE plays each song on SSD's rules, a tick to a frame, and
+decides whether it loops, ends or never sounds. It gives a loop's pass. The player then plays the song's rip. Its output
+gives the first sound, and the last sound of a song that ends. A loop gets two passes from the first sound and a 7 s
+fade. A song that ends gets its length at its last sound and a 1 s fade. A song that never sounds is listed and
+skipped.
+
 ### Archive mode
 
 The `.wsflib` contains the sound archive and AX's microcode as `FILE` chunks. It also contains an archive descriptor.
@@ -1671,8 +1763,9 @@ decompressed: with LZ77, or with Huffman coding of bytes (type 0x28). The sound 
 compressed with Huffman coding. Archives inside the archives aren't read.
 
 The game ID is the last 4 bytes of the title ID, read as characters. The title is the English name in the banner,
-content 0. Without an English name in a banner, the title is the game ID. A title rips in archive mode only. Game mode
-emulates a disc. A title's game reads its contents from the NAND instead.
+content 0. The name has two lines, and the title joins them with one space. Without an English name in a banner, the
+title is the game ID. `wsfrip` rips a title in archive mode, apart from a title whose music plays on SSD (see "Game mode
+for SSD titles"). The format boots a title in game mode with a process descriptor of version 2.
 
 ## Copyright
 

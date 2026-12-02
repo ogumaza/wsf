@@ -27,6 +27,7 @@ namespace wii
 {
 
 class System;
+struct Title;
 
 } // namespace wii
 
@@ -108,6 +109,11 @@ private:
     void RestoreSource(const SourceSnapshot& source);
 
     std::unique_ptr<ntdlib::flipper::FileDisc> disc_; // declared before the system that reads it
+
+    // A title's contents and its ID, declared before the system that reads them.
+    std::unique_ptr<ntdlib::flipper::FileArchive> contents_;
+    std::unique_ptr<wii::Title> title_;
+
     std::unique_ptr<wii::System> system_;
     std::unique_ptr<NativeEffects> native_effects_; // declared after the system that it watches
     bool interpret_effects_ = false;

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 
-// Unit tests for the WSF file format code (src/wsf/format.*): the version byte, the process and archive descriptors
-// with the archive's effects and the tracks that the game plays, what WSF's format gives xsflib's set loader (its PSF
-// version, its descriptors and its driver block), and the tags that arrange a sequence in archive mode. xsflib's
-// psf_test and psf_set_test cover the PSF container, tags, times, program chunks, the loader and the variables tag's
-// syntax.
+// Unit tests for the WSF file format code (src/wsf/format.*): the version byte, the process descriptors of disc games
+// and titles, the archive descriptors with the archive's effects and the tracks that the game plays, what WSF's format
+// gives xsflib's set loader (its PSF version, its descriptors and its driver block), and the tags that arrange a
+// sequence in archive mode. xsflib's psf_test and psf_set_test cover the PSF container, tags, times, program chunks,
+// the loader and the variables tag's syntax.
 
 #include "wsf/format.h"
 
@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "xsflib/bytes.h"
+#include "xsflib/psf/descriptor.h"
 #include "xsflib/psf/psf.h"
 #include "xsflib/testing/check.h"
 #include "xsflib/testing/sets.h"
@@ -43,7 +44,6 @@ void TestVersionByte()
 void TestDescriptor()
 {
     ProcessDescriptor d;
-    d.version = 2;
     d.entry = 0x80004000;
     d.status_address = 0x81700018;
     d.ios_version = 21;
@@ -56,11 +56,48 @@ void TestDescriptor()
     XSFLIB_CHECK(std::memcmp(bytes.data(), "WSFP", 4) == 0);
     XSFLIB_CHECK(back.has_value());
     XSFLIB_CHECK(back->version == d.version && back->entry == d.entry && back->status_address == d.status_address &&
-                 back->ios_version == d.ios_version && back->flags == d.flags);
+                 back->ios_version == d.ios_version && back->flags == d.flags && !back->IsTitle());
 
     // Data without the magic, or too short, isn't a descriptor.
     XSFLIB_CHECK(!ProcessDescriptor::Parse(std::vector<uint8_t>(24, 0)).has_value());
     XSFLIB_CHECK(!ProcessDescriptor::Parse(std::vector<uint8_t>(8, 0)).has_value());
+}
+
+void TestTitleDescriptor()
+{
+    // Version 2 is version 1's fields, then the title ID as a little-endian 64-bit word.
+    ProcessDescriptor d;
+    d.version = ProcessDescriptor::kTitleVersion;
+    d.entry = 0x8000403c;
+    d.status_address = 0x81700018;
+    d.ios_version = 55;
+    d.title_id = 0x000100015750414a;
+
+    const auto bytes = d.Serialize();
+    const auto back = ProcessDescriptor::Parse(bytes);
+
+    XSFLIB_CHECK(bytes.size() == 32 && xsflib::LoadLe64(&bytes[24]) == 0x000100015750414a);
+    XSFLIB_CHECK(back && back->IsTitle() && back->title_id == d.title_id && back->entry == d.entry &&
+                 back->ios_version == 55 && !back->Check());
+
+    // A title's descriptor that ends before its title ID isn't a descriptor. Version 1 has no title ID, whatever
+    // follows its fields.
+    XSFLIB_CHECK(!ProcessDescriptor::Parse(std::vector<uint8_t>(bytes.begin(), bytes.end() - 1)).has_value());
+    ProcessDescriptor disc;
+    std::vector<uint8_t> longer = disc.Serialize();
+    longer.resize(32, 0xff);
+    const auto disc_back = ProcessDescriptor::Parse(longer);
+
+    XSFLIB_CHECK(disc_back && !disc_back->IsTitle() && disc_back->title_id == 0);
+
+    // A player accepts versions 1 and 2. Players of WSF 1.13.0 and older accept version 1 alone, with xsflib's
+    // message.
+    ProcessDescriptor v3;
+    v3.version = 3;
+
+    XSFLIB_CHECK(v3.Check() == "process descriptor version 3; this player supports versions 1 and 2");
+    XSFLIB_CHECK(xsflib::psf::CheckDescriptorVersion("process", 2, 1) ==
+                 "process descriptor version 2; this player supports version 1");
 }
 
 void TestLoadSet()
@@ -85,12 +122,18 @@ void TestLoadSet()
     XSFLIB_CHECK(LoadError<SetFormat>("dir/z.minincsf", reader).find("not a WSF file") != std::string::npos);
     XSFLIB_CHECK(LoadError<SetFormat>("dir/w.miniwsf", reader).starts_with("no process or archive descriptor"));
 
-    // So is a descriptor with an unsupported version.
-    ProcessDescriptor v2;
-    v2.version = 2;
-    fs["dir/v2.wsflib"] = xsflib::psf::WritePsf(kPsfVersionWsf, v2.Serialize(), {}, {});
+    // A title's descriptor loads. A descriptor with an unsupported version is an error.
+    ProcessDescriptor title;
+    title.version = ProcessDescriptor::kTitleVersion;
+    title.title_id = 0x000100015743384a;
+    fs["dir/title.wsflib"] = xsflib::psf::WritePsf(kPsfVersionWsf, title.Serialize(), {}, {});
+    ProcessDescriptor v3;
+    v3.version = 3;
+    fs["dir/v3.wsflib"] = xsflib::psf::WritePsf(kPsfVersionWsf, v3.Serialize(), {}, {});
 
-    XSFLIB_CHECK(LoadSet("dir/v2.wsflib", reader, set).has_value());
+    XSFLIB_CHECK(!LoadSet("dir/title.wsflib", reader, set) && set.descriptor &&
+                 set.descriptor->title_id == 0x000100015743384a);
+    XSFLIB_CHECK(LoadSet("dir/v3.wsflib", reader, set).has_value());
 
     // Or flags other than bit 0 alone.
     for (const uint32_t flags : {0u, 3u, 0x80000001u})
@@ -102,8 +145,8 @@ void TestLoadSet()
         XSFLIB_CHECK(LoadSet("dir/flags.wsflib", reader, set).has_value());
     }
 
-    // A driver block of version 1 (NW4R SND's driver) or 2 (the JAudio drivers) plays. A block of another version
-    // doesn't. Like the rest of the Wii's memory, the block's words are big-endian.
+    // A driver block of version 1 (NW4R SND's driver), 2 (the JAudio drivers) or 3 (SSD's driver) plays. A block of
+    // another version doesn't. Like the rest of the Wii's memory, the block's words are big-endian.
     const auto driver_block = [](uint32_t version)
     {
         std::vector<uint8_t> block(0x20, 0);
@@ -115,18 +158,22 @@ void TestLoadSet()
         return b.Data();
     };
 
-    fs["dir/driver1.wsflib"] = xsflib::psf::WritePsf(kPsfVersionWsf, d.Serialize(), driver_block(1), {});
-    fs["dir/driver2.wsflib"] = xsflib::psf::WritePsf(kPsfVersionWsf, d.Serialize(), driver_block(2), {});
-    fs["dir/driver3.wsflib"] = xsflib::psf::WritePsf(kPsfVersionWsf, d.Serialize(), driver_block(3), {});
+    for (const uint32_t version : {1u, 2u, 3u, 4u})
+    {
+        fs["dir/driver" + std::to_string(version) + ".wsflib"] =
+            xsflib::psf::WritePsf(kPsfVersionWsf, d.Serialize(), driver_block(version), {});
+    }
 
     const std::optional<std::string> driver1_error = LoadSet("dir/driver1.wsflib", reader, set);
     const std::optional<std::string> driver2_error = LoadSet("dir/driver2.wsflib", reader, set);
-    const std::optional<std::string> refused = LoadSet("dir/driver3.wsflib", reader, set);
+    const std::optional<std::string> driver3_error = LoadSet("dir/driver3.wsflib", reader, set);
+    const std::optional<std::string> refused = LoadSet("dir/driver4.wsflib", reader, set);
 
     XSFLIB_CHECK(!driver1_error);
     XSFLIB_CHECK(!driver2_error);
+    XSFLIB_CHECK(!driver3_error);
     XSFLIB_CHECK(refused &&
-                 refused->find("driver block version 3; this player supports versions 1 to 2") != std::string::npos);
+                 refused->find("driver block version 4; this player supports versions 1 to 3") != std::string::npos);
 }
 
 void TestArchiveMode()
@@ -705,6 +752,7 @@ int main()
     TestArrangementTags();
     TestVariantArrangement();
     TestDescriptor();
+    TestTitleDescriptor();
     TestLoadSet();
     TestVersionByte();
 

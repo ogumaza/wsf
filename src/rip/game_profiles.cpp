@@ -14,9 +14,7 @@
 #include "ntdlib/disc/game.h"
 #include "ntdlib/dol.h"
 #include "ntdlib/ppc/branch.h"
-#include "ntdlib/ppc/load_address.h"
 #include "ntdlib/rvl/snd/game_setups.h"
-#include "xsflib/bytes.h"
 #include "xsflib/sha1.h"
 
 #include "rip/dol_search.h"
@@ -60,55 +58,28 @@ constexpr std::array<uint32_t GameProfile::*, kProfileFunctions> kProfileFields 
 constexpr std::size_t kSetupFunction = 11;
 static_assert(kProfileFields[kSetupFunction] == &GameProfile::player_setup);
 
-// A word of PowerPC code: blr.
-constexpr uint32_t kBlr = 0x4e800020;
-
-// The word at the load address `address` in `dol`, if a section holds all four bytes.
-std::optional<uint32_t> WordAt(const ntdlib::Dol& dol, uint32_t address)
-{
-    const std::span<const uint8_t> bytes = dol.At(address);
-    if (bytes.size() < 4)
-    {
-        return std::nullopt;
-    }
-
-    return xsflib::LoadBe32(bytes.data());
-}
-
-// The function that the word `word` at `address` calls, if it's a relative bl.
-std::optional<uint32_t> CallTarget(std::optional<uint32_t> word, uint32_t address)
-{
-    return word ? ntdlib::ppc::CallTarget(address, *word) : std::nullopt;
-}
-
-// The base of the small data area. CodeWarrior's start-up code puts it in r13: the entry point calls __init_registers,
-// and __init_registers loads r13 with lis, then ori or addi. Returns nothing if none of the functions that the entry
-// point's first 400 words call does that in its first 40 words.
-std::optional<uint32_t> SmallDataBase(const ntdlib::Dol& dol)
+// The address of the sound system's flag that SoundArchivePlayer::Setup at `setup` checks in a 2008 build of NW4R SND
+// (GameProfile::init_flag). Setup's first `size` bytes call IsInitializedSoundSystem. That function reads the flag
+// relative to r13: lbz r3, d(r13), then blr. Returns nothing if no call there reaches such a function.
+std::optional<uint32_t> FindInitFlag(const ntdlib::Dol& dol, uint32_t setup, uint32_t size)
 {
     constexpr uint32_t kR13 = 13;
-    for (uint32_t i = 0; i < 400; i++)
+    constexpr uint32_t kLbzR3FromR13 = 0x886d0000;
+    const std::optional<uint32_t> base = SmallDataBase(dol, kR13);
+    for (uint32_t at = setup; base && at < setup + size; at += 4)
     {
-        const uint32_t at = dol.Entry() + 4 * i;
-        const std::optional<uint32_t> callee = CallTarget(WordAt(dol, at), at);
-        for (uint32_t j = 0; callee && j < 40; j++)
+        const std::optional<uint32_t> callee = CallAt(dol, at);
+        const std::optional<uint32_t> load = callee ? WordAt(dol, *callee) : std::nullopt;
+        if (load && (*load & 0xffff0000) == kLbzR3FromR13 && WordAt(dol, *callee + 4) == kBlr)
         {
-            const std::optional<uint32_t> high = WordAt(dol, *callee + 4 * j);
-            const std::optional<uint32_t> low = WordAt(dol, *callee + 4 * j + 4);
-            if (!high || !low)
-            {
-                break;
-            }
-
-            if (const std::optional<uint32_t> base = ntdlib::ppc::LoadedAddress(*high, *low, kR13))
-            {
-                return base;
-            }
+            return *base + static_cast<uint32_t>(static_cast<int16_t>(*load & 0xffff));
         }
     }
 
     return std::nullopt;
 }
+
+} // namespace
 
 // The game's main. __start, at the entry point, ends with bl main, then b exit. The function after it starts within
 // 400 words, and the first blr is in that function. Returns the last bl before the first blr that a b follows, or
@@ -131,7 +102,7 @@ std::optional<uint32_t> FindMain(const ntdlib::Dol& dol)
             return main;
         }
 
-        const std::optional<uint32_t> callee = CallTarget(word, at);
+        const std::optional<uint32_t> callee = CallAt(dol, at);
         if (callee && (*next & ntdlib::ppc::kBranchBits) == ntdlib::ppc::kB)
         {
             main = callee;
@@ -140,28 +111,6 @@ std::optional<uint32_t> FindMain(const ntdlib::Dol& dol)
 
     return std::nullopt;
 }
-
-// The address of the sound system's flag that SoundArchivePlayer::Setup at `setup` checks in a 2008 build of NW4R SND
-// (GameProfile::init_flag). Setup's first `size` bytes call IsInitializedSoundSystem. That function reads the flag
-// relative to r13: lbz r3, d(r13), then blr. Returns nothing if no call there reaches such a function.
-std::optional<uint32_t> FindInitFlag(const ntdlib::Dol& dol, uint32_t setup, uint32_t size)
-{
-    constexpr uint32_t kLbzR3FromR13 = 0x886d0000;
-    const std::optional<uint32_t> base = SmallDataBase(dol);
-    for (uint32_t at = setup; base && at < setup + size; at += 4)
-    {
-        const std::optional<uint32_t> callee = CallTarget(WordAt(dol, at), at);
-        const std::optional<uint32_t> load = callee ? WordAt(dol, *callee) : std::nullopt;
-        if (load && (*load & 0xffff0000) == kLbzR3FromR13 && WordAt(dol, *callee + 4) == kBlr)
-        {
-            return *base + static_cast<uint32_t>(static_cast<int16_t>(*load & 0xffff));
-        }
-    }
-
-    return std::nullopt;
-}
-
-} // namespace
 
 const std::vector<GameProfile>& KnownProfiles()
 {

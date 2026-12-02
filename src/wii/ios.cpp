@@ -9,7 +9,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <utility>
@@ -73,6 +75,40 @@ constexpr uint32_t kDriveOutOfRange = 0x052100;
 // How long IOS takes, in CPU cycles, to acknowledge a request and to carry it out.
 constexpr uint64_t kAckDelay = 1'000;
 constexpr uint64_t kReplyDelay = 20'000;
+
+// The number of bytes that a read of up to `wanted` bytes at `position` takes from a file of `size` bytes.
+uint64_t ReadCount(uint64_t position, uint64_t size, uint64_t wanted)
+{
+    return std::min(wanted, size - std::min(position, size));
+}
+
+// The position after a seek of `offset` bytes in a file of `size` bytes: from the start (`whence` 0), from `position`
+// (1) or from the end (any other value). Returns nothing for a position before the start or past the end.
+std::optional<uint64_t> SeekTarget(uint64_t position, uint64_t size, int32_t offset, uint32_t whence)
+{
+    const auto end = static_cast<int64_t>(size);
+    const int64_t base = whence == 0 ? 0 : whence == 1 ? static_cast<int64_t>(position) : end;
+    const int64_t to = base + offset;
+    if (to < 0 || to > end)
+    {
+        return std::nullopt;
+    }
+
+    return static_cast<uint64_t>(to);
+}
+
+// The lowest descriptor that `open` doesn't use. IOS gives it to the next file that opens.
+template <typename Value>
+int32_t LowestFree(const std::map<int32_t, Value>& open)
+{
+    int32_t fd = 0;
+    while (open.contains(fd))
+    {
+        fd++;
+    }
+
+    return fd;
+}
 
 // A buffer that a request names: a physical address and a size. The size may be 0.
 std::span<uint8_t> Buffer(ntdlib::dsp::WiiMemory& memory, uint32_t address, uint32_t size)
@@ -359,7 +395,7 @@ public:
     bool Read(std::span<uint8_t> buffer, int32_t& result) override
     {
         const std::vector<uint8_t>& data = Data();
-        const std::size_t count = std::min(buffer.size(), data.size() - std::min(position_, data.size()));
+        const auto count = static_cast<std::size_t>(ReadCount(position_, data.size(), buffer.size()));
         std::copy_n(data.begin() + static_cast<std::ptrdiff_t>(position_), count, buffer.begin());
         position_ += count;
         result = static_cast<int32_t>(count);
@@ -384,18 +420,16 @@ public:
 
     bool Seek(int32_t offset, int32_t whence, int32_t& result) override
     {
-        const auto size = static_cast<int64_t>(Data().size());
-        const int64_t base = whence == 0 ? 0 : whence == 1 ? static_cast<int64_t>(position_) : size;
-        const int64_t to = base + offset;
-        if (to < 0 || to > size)
+        const std::optional<uint64_t> to = SeekTarget(position_, Data().size(), offset, static_cast<uint32_t>(whence));
+        if (!to)
         {
             result = kInvalid;
 
             return true;
         }
 
-        position_ = static_cast<std::size_t>(to);
-        result = static_cast<int32_t>(to);
+        position_ = static_cast<std::size_t>(*to);
+        result = static_cast<int32_t>(*to);
 
         return true;
     }
@@ -456,7 +490,7 @@ public:
             return true;
 
         case 0x70: // ReadDiskID: the header's first 32 bytes
-            if (!ios_.disc_.Read(0, out.data(), std::min<std::size_t>(out.size(), 0x20)))
+            if (!ios_.drive_.Read(0, out.data(), std::min<std::size_t>(out.size(), 0x20)))
             {
                 result = 2;
             }
@@ -523,7 +557,7 @@ private:
     {
         const auto [length, offset] = LengthAndOffset(in);
 
-        return length > out.size() || !ios_.disc_.Read(offset, out.data(), length) ? 2 : 1;
+        return length > out.size() || !ios_.drive_.Read(offset, out.data(), length) ? 2 : 1;
     }
 
     // UnencryptedRead: reads from the disc outside the partition into `out`. The disc's header is the partition's
@@ -548,7 +582,7 @@ private:
         if (offset < ntdlib::disc::kHeaderSize)
         {
             const auto size = static_cast<std::size_t>(std::min<uint64_t>(length, ntdlib::disc::kHeaderSize - offset));
-            ios_.disc_.Read(offset, out.data(), size);
+            ios_.drive_.Read(offset, out.data(), size);
         }
 
         return 1;
@@ -557,7 +591,8 @@ private:
     uint32_t error_ = 0; // the last rejected request's error, for RequestError
 };
 
-// ES. The running title is the game.
+// ES. The running title is the game: a disc game, or a title for the NAND. A title reads its contents through ES. Every
+// content index opens the title's U8 archive (Title). WiiBrew's "/dev/es" documents the requests.
 class Ios::Es : public Ios::Device
 {
 public:
@@ -571,23 +606,124 @@ public:
     bool Ioctlv(uint32_t number, const std::vector<std::span<uint8_t>>& in, const std::vector<std::span<uint8_t>>& io,
                 int32_t& result) override
     {
-        // GetTitleID: the title ID of a disc game, 00010000 followed by its four-letter code.
-        if (number == 0x20 && io.size() == 1 && io[0].size() >= 8)
+        // GetTitleID: a title's ID, or a disc game's: 00010000 followed by its four-letter code.
+        if (number == kGetTitleId && io.size() == 1 && io[0].size() >= 8)
         {
-            uint8_t header[4] = {};
-            ios_.disc_.Read(0, header, sizeof(header));
-            xsflib::StoreBe32(&io[0][0], 0x00010000);
-            std::copy(std::begin(header), std::end(header), &io[0][4]);
+            if (ios_.title_)
+            {
+                xsflib::StoreBe64(&io[0][0], ios_.title_->id);
+            }
+            else
+            {
+                uint8_t header[4] = {};
+                ios_.drive_.Read(0, header, sizeof(header));
+                xsflib::StoreBe32(&io[0][0], 0x00010000);
+                std::copy(std::begin(header), std::end(header), &io[0][4]);
+            }
+
             result = 0;
 
             return true;
         }
 
+        if (ios_.title_ && ContentRequest(number, in, io, result))
+        {
+            return true;
+        }
+
         return Device::Ioctlv(number, in, io, result);
     }
+
+private:
+    static constexpr uint32_t kOpenContent = 0x09;
+    static constexpr uint32_t kReadContent = 0x0a;
+    static constexpr uint32_t kCloseContent = 0x0b;
+    static constexpr uint32_t kGetTitleId = 0x20;
+    static constexpr uint32_t kSeekContent = 0x23;
+
+    // ES's error for a request with a bad argument.
+    static constexpr int32_t kEsInvalid = -1017;
+
+    // The 32-bit argument of an input vector, or nothing if the vector is too short.
+    static std::optional<uint32_t> Argument(const std::vector<std::span<uint8_t>>& in, std::size_t index)
+    {
+        if (index >= in.size() || in[index].size() < 4)
+        {
+            return std::nullopt;
+        }
+
+        return xsflib::LoadBe32(in[index].data());
+    }
+
+    // The requests on a title's contents: OpenContent (an index) gives a content descriptor, ReadContent (the
+    // descriptor and a buffer) reads at the descriptor's position and moves it, SeekContent (the descriptor, an offset
+    // and 0 from the start, 1 from the position or 2 from the end) moves it, and CloseContent (the descriptor) frees
+    // the descriptor. Returns false for another request.
+    bool ContentRequest(uint32_t number, const std::vector<std::span<uint8_t>>& in,
+                        const std::vector<std::span<uint8_t>>& io, int32_t& result)
+    {
+        const ntdlib::flipper::FileArchive& contents = *ios_.title_->contents;
+        const std::optional<uint32_t> first = Argument(in, 0);
+        const auto open = first ? positions_.find(static_cast<int32_t>(*first)) : positions_.end();
+        result = kEsInvalid;
+        switch (number)
+        {
+        case kOpenContent:
+            if (first)
+            {
+                result = LowestFree(positions_);
+                positions_[result] = 0;
+            }
+
+            return true;
+
+        case kReadContent:
+            if (open != positions_.end() && io.size() == 1)
+            {
+                const auto count = static_cast<std::size_t>(ReadCount(open->second, contents.Size(), io[0].size()));
+                contents.Read(open->second, io[0].data(), count);
+                open->second += count;
+                result = static_cast<int32_t>(count);
+            }
+
+            return true;
+
+        case kSeekContent:
+            {
+                const std::optional<uint32_t> offset = Argument(in, 1);
+                const std::optional<uint32_t> whence = Argument(in, 2);
+                const std::optional<uint64_t> to =
+                    open != positions_.end() && offset && whence && *whence <= 2
+                        ? SeekTarget(open->second, contents.Size(), static_cast<int32_t>(*offset), *whence)
+                        : std::nullopt;
+                if (to)
+                {
+                    open->second = *to;
+                    result = static_cast<int32_t>(*to);
+                }
+
+                return true;
+            }
+
+        case kCloseContent:
+            if (open != positions_.end())
+            {
+                positions_.erase(open);
+                result = 0;
+            }
+
+            return true;
+
+        default:
+            return false;
+        }
+    }
+
+    std::map<int32_t, uint64_t> positions_; // the open contents' positions, by descriptor
 };
 
-Ios::Ios(ntdlib::dsp::WiiMemory& memory, Disc& disc, ntdlib::ppc::Cpu& cpu) : memory_(memory), disc_(disc), cpu_(cpu)
+Ios::Ios(ntdlib::dsp::WiiMemory& memory, Drive drive, const Title* title, ntdlib::ppc::Cpu& cpu)
+    : memory_(memory), drive_(drive), title_(title), cpu_(cpu)
 {
     nand_files_["/shared2/sys/SYSCONF"] = MakeSysconf();
 }
@@ -838,13 +974,7 @@ int32_t Ios::Open(const std::string& path)
         return kNoDevice;
     }
 
-    // The lowest free descriptor.
-    int32_t fd = 0;
-    while (descriptors_.count(fd))
-    {
-        fd++;
-    }
-
+    const int32_t fd = LowestFree(descriptors_);
     descriptors_[fd] = std::move(device);
 
     return fd;
