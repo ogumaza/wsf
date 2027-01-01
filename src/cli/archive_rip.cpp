@@ -27,6 +27,7 @@
 #include "xsflib/cli/rip.h"
 #include "xsflib/rip/file_names.h"
 
+#include "cli/stage.h"
 #include "cli/wsfrip.h"
 #include "rip/profiles.h"
 #include "rip/rip.h"
@@ -562,9 +563,15 @@ int RipArchive(const fs::path& out_dir, xsflib::rip::FileNames& names, const std
     const std::vector<uint32_t> indices = SoundsOf(jobs);
     const uint32_t version = DescriptorVersion(jobs);
     const Tags common = xsflib::cli::RipTags(o, game_name, "wsf", "archive");
-    const auto lib =
-        rip::BuildArchiveLibrary(archive_path, ntdlib::rsar::KeepSequenceData(*archive, indices, nw4r::kRsarOptions),
-                                 kMicrocodeName, code.microcode, code.build, common, effects, version);
+    const auto build_library = [&]
+    {
+        const xsflib::cli::ProgressTicker stage = StartStage(kBuildingLibrary);
+
+        return rip::BuildArchiveLibrary(archive_path,
+                                        ntdlib::rsar::KeepSequenceData(*archive, indices, nw4r::kRsarOptions),
+                                        kMicrocodeName, code.microcode, code.build, common, effects, version);
+    };
+    const std::vector<uint8_t> lib = build_library();
 
     // The arrangement's tags go in the minis. The library then stays the same for every arrangement of its sounds.
     // --suffix goes in each mini's title and file name. The wsf_sound tag keeps the sound's label, or the labels of a
@@ -626,8 +633,14 @@ int RipArchiveInGameMode(const fs::path& out_dir, xsflib::rip::FileNames& names,
 
     const Tags common = xsflib::cli::RipTags(o, game_name, "wsf", "game");
     std::string error;
-    const auto lib =
-        rip::BuildLibrary(game, profile, archive_path, archive, indices, common, &error, LibraryEffects(effects));
+    const auto build_library = [&]
+    {
+        const xsflib::cli::ProgressTicker stage = StartStage(kBuildingLibrary);
+
+        return rip::BuildLibrary(game, profile, archive_path, archive, indices, common, &error,
+                                 LibraryEffects(effects));
+    };
+    const std::optional<std::vector<uint8_t>> lib = build_library();
     if (!lib)
     {
         std::fprintf(stderr, "error: %s\n", error.c_str());

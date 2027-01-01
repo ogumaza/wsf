@@ -84,6 +84,7 @@
 #include "cli/archive_rip.h"
 #include "cli/jaudio_games.h"
 #include "cli/ssd_titles.h"
+#include "cli/stage.h"
 #include "rip/jaudio.h"
 #include "rip/profiles.h"
 #include "wsf/format.h"
@@ -211,9 +212,11 @@ void NoteNoEffectProfile(const GameCode& code)
 void ListArchives(const ntdlib::disc::GameFiles& game)
 {
     const auto archives = game.SoundArchives();
-    std::fprintf(stderr, "%s:\n", Counted(archives.size(), "sound archive").c_str());
+    std::fprintf(stderr, "%s:\n", xsflib::Counted(archives.size(), "sound archive", "sound archives").c_str());
     for (const auto& path : archives)
     {
+        // The line of the archive before, or of the count, starts the stage.
+        const xsflib::cli::ProgressTicker stage = KeepStage("reading " + path);
         std::vector<uint8_t> bytes;
         if (!game.read_file(path, bytes))
         {
@@ -233,8 +236,9 @@ void ListArchives(const ntdlib::disc::GameFiles& game)
             }
 
             std::fprintf(stderr, "  %s: %zu bytes, %s, %s, %s\n", path.c_str(), bytes.size(),
-                         Counted(sequences, "sequence").c_str(), Counted(wave_sounds, "wave sound").c_str(),
-                         Counted(streams, "stream").c_str());
+                         xsflib::Counted(sequences, "sequence", "sequences").c_str(),
+                         xsflib::Counted(wave_sounds, "wave sound", "wave sounds").c_str(),
+                         xsflib::Counted(streams, "stream", "streams").c_str());
         }
         catch (const std::exception& e)
         {
@@ -327,6 +331,14 @@ void NoteMode(const std::string& mode, bool title, const rip::GameProfile* profi
     std::fprintf(stderr, "%s", profile ? kArchiveModeChosenNotice : kArchiveModeNotice);
 }
 
+// Reads the file at `path` on the disc into `bytes`, with the progress lines of a stage. Returns whether it could.
+bool ReadWithStage(const ntdlib::disc::GameFiles& game, const std::string& path, std::vector<uint8_t>& bytes)
+{
+    const xsflib::cli::ProgressTicker stage = StartStage("reading " + path);
+
+    return game.read_file(path, bytes);
+}
+
 // What RipArchives did with a game's sound archives.
 struct ArchivesRipped
 {
@@ -355,7 +367,7 @@ ArchivesRipped RipArchives(const fs::path& out_dir, const ntdlib::disc::GameFile
         }
 
         std::vector<uint8_t> archive_bytes;
-        if (!game.read_file(path, archive_bytes))
+        if (!ReadWithStage(game, path, archive_bytes))
         {
             std::fprintf(stderr, "error: can't read %s\n", path.c_str());
             ripped.failed = true;
@@ -458,13 +470,19 @@ int ReportGameRip(const std::string& input, const fs::path& out_dir, const Archi
     }
 
     std::fprintf(stderr, "%s: %s\n", xsflib::rip::InputPath(input).filename().string().c_str(),
-                 Counted(ripped.files, "miniwsf file").c_str());
+                 xsflib::Counted(ripped.files, "miniwsf file", "miniwsf files").c_str());
     if (ripped.files > 0)
     {
         xsflib::rip::ReportOutput(out_dir);
     }
 
     return ripped.failed ? 1 : 0;
+}
+
+// The stage that reads `input` (see KeepStage). RipInput prints its line.
+std::string ReadingInput(const std::string& input)
+{
+    return "reading " + xsflib::rip::InputPath(input).filename().string();
 }
 
 // Rips a game image or folder: each of its sound archives, or the one that --archive names. Uses game mode if a driver
@@ -474,7 +492,13 @@ int RipGame(const std::string& input, const fs::path& out_dir, const Options& o,
             xsflib::cli::FileNameRegistries& registries)
 {
     ntdlib::disc::GameFiles game;
-    if (const auto error = ntdlib::disc::LoadGame(fs::path(input), game, rip::DiscOptions()))
+    const auto load = [&input, &game]
+    {
+        const xsflib::cli::ProgressTicker stage = KeepStage(ReadingInput(input));
+
+        return ntdlib::disc::LoadGame(fs::path(input), game, rip::DiscOptions());
+    };
+    if (const std::optional<std::string> error = load())
     {
         std::fprintf(stderr, "error: %s\n", error->c_str());
         return 1;
@@ -505,7 +529,14 @@ int RipGame(const std::string& input, const fs::path& out_dir, const Options& o,
     const rip::GameProfile* profile = found ? &*found : nullptr;
     if (!title && !profile)
     {
-        if (const std::optional<rip::JAudioFiles> files = rip::FindJAudio2Files(game))
+        // The search reads every .szs file of the disc.
+        const auto find_files = [&game]
+        {
+            const xsflib::cli::ProgressTicker stage = StartStage("looking for JAudio2's sound files");
+
+            return rip::FindJAudio2Files(game);
+        };
+        if (const std::optional<rip::JAudioFiles> files = find_files())
         {
             return RipJAudioGame(input, out_dir, game, *files, nullptr, o, registries);
         }
@@ -576,7 +607,13 @@ std::optional<GameCode> ReadGameCode(const std::string& path)
     if (fs::is_directory(xsflib::rip::InputPath(path), ec))
     {
         ntdlib::disc::GameFiles game;
-        if (const auto error = ntdlib::disc::LoadGame(xsflib::rip::InputPath(path), game, rip::DiscOptions()))
+        const auto error = [&path, &game]
+        {
+            const xsflib::cli::ProgressTicker stage = StartStage("reading " + path);
+
+            return ntdlib::disc::LoadGame(xsflib::rip::InputPath(path), game, rip::DiscOptions());
+        }();
+        if (error)
         {
             std::fprintf(stderr, "error: %s: %s\n", path.c_str(), error->c_str());
             return std::nullopt;
@@ -653,7 +690,13 @@ int RipLooseArchive(const std::string& input, const fs::path& out_dir, const Opt
     }
 
     std::vector<uint8_t> archive_bytes;
-    if (!xsflib::psf::ReadWholeFile(input, archive_bytes))
+    const auto read = [&input, &archive_bytes]
+    {
+        const xsflib::cli::ProgressTicker stage = KeepStage(ReadingInput(input));
+
+        return xsflib::psf::ReadWholeFile(input, archive_bytes);
+    };
+    if (!read())
     {
         std::fprintf(stderr, "error: can't read %s\n", input.c_str());
         return 1;
@@ -762,7 +805,13 @@ int RipInput(const std::string& input, const Options& o, xsflib::cli::FileNameRe
     // Another console's sound archive gets an error. RipInput reads an RSAR as a sound archive and any other file as a
     // game.
     using Kind = ntdlib::sar::SoundArchiveKind;
-    const Kind kind = ntdlib::sar::SoundArchiveKindOf(xsflib::rip::ReadHead(input, 6));
+    const auto read_kind = [&input]
+    {
+        const xsflib::cli::ProgressTicker stage = StartStage(ReadingInput(input));
+
+        return ntdlib::sar::SoundArchiveKindOf(xsflib::rip::ReadHead(input, 6));
+    };
+    const Kind kind = read_kind();
     if (kind != Kind::kRsar && kind != Kind::kOther)
     {
         const std::string what(ntdlib::sar::SoundArchiveKindName(kind));

@@ -27,7 +27,9 @@
 #include "xsflib/cli/rip.h"
 #include "xsflib/rip/file_names.h"
 #include "xsflib/rip/tool.h"
+#include "xsflib/text.h"
 
+#include "cli/stage.h"
 #include "cli/wsfrip.h"
 #include "rip/jaudio.h"
 #include "rip/jaudio_analysis.h"
@@ -173,8 +175,8 @@ void ListJAudioSounds(const std::string& file, const std::vector<rip::JAudioSoun
         return sound.stream;
     };
     const auto streams = std::count_if(sounds.begin(), sounds.end(), is_stream);
-    std::fprintf(stderr, "%s: %s, %zu of them streams\n", file.c_str(), Counted(sounds.size(), "sound").c_str(),
-                 static_cast<std::size_t>(streams));
+    std::fprintf(stderr, "%s: %s, %zu of them streams\n", file.c_str(),
+                 xsflib::Counted(sounds.size(), "sound", "sounds").c_str(), static_cast<std::size_t>(streams));
     if (!with_sections)
     {
         return;
@@ -189,7 +191,7 @@ void ListJAudioSounds(const std::string& file, const std::vector<rip::JAudioSoun
     for (const auto& [name, count] : sections)
     {
         std::fprintf(stderr, "  section %s: %s\n", name.empty() ? "(no name)" : name.c_str(),
-                     Counted(count, "sound").c_str());
+                     xsflib::Counted(count, "sound", "sounds").c_str());
     }
 }
 
@@ -290,8 +292,16 @@ bool DiscoverWaves(std::vector<JAudioJob>& jobs, const ntdlib::disc::GameFiles& 
         return true;
     }
 
+    // The search plays the sounds on a library of its own, which takes a while to build for a big game.
+    const std::string finding = "finding the wave groups of " + xsflib::Counted(undiscovered, "sound", "sounds");
     std::string error;
-    const auto base = rip::BuildJAudioLibrary(game, profile, paths, {}, &error);
+    const auto build_base = [&]
+    {
+        const xsflib::cli::ProgressTicker stage = StartStage(finding);
+
+        return rip::BuildJAudioLibrary(game, profile, paths, {}, &error);
+    };
+    const std::optional<std::vector<uint8_t>> base = build_base();
     if (!base)
     {
         std::fprintf(stderr, "error: %s\n", error.c_str());
@@ -347,7 +357,6 @@ bool DiscoverWaves(std::vector<JAudioJob>& jobs, const ntdlib::disc::GameFiles& 
 
         return result;
     };
-    std::fprintf(stderr, "finding the wave groups of %s\n", Counted(undiscovered, "sound").c_str());
     xsflib::cli::AnalyzeLengths(
         jobs, threads, timed,
         {.out_of_memory = "out of memory while finding the waves; try fewer --jobs", .progress = "searched"});
@@ -377,7 +386,7 @@ void AnalyzeLengths(std::vector<JAudioJob>& jobs, const std::vector<uint8_t>& li
         if (missing)
         {
             std::fprintf(stderr, "warning: %s looked up %s outside its wave groups\n", job.label.c_str(),
-                         Counted(missing, "wave").c_str());
+                         xsflib::Counted(missing, "wave", "waves").c_str());
         }
 
         return true;
@@ -399,6 +408,7 @@ std::optional<std::vector<rip::JAudioSound>> ReadGameSounds(const ntdlib::disc::
                                                             const rip::JAudioProfile* profile,
                                                             std::vector<uint8_t>& baa)
 {
+    const xsflib::cli::ProgressTicker stage = StartStage("reading " + files.baa);
     if (!rip::ReadSoundFile(game, files.baa, baa))
     {
         std::fprintf(stderr, "error: can't read %s\n", files.baa.c_str());
@@ -435,7 +445,8 @@ bool FindLibraryFiles(std::vector<JAudioJob>& jobs, const ntdlib::disc::GameFile
 
     if (const std::size_t same = SkipSameAsMario(jobs))
     {
-        std::fprintf(stderr, "left out %s: they play Mario's waves\n", Counted(same, "Luigi variant").c_str());
+        std::fprintf(stderr, "left out %s: they play Mario's waves\n",
+                     xsflib::Counted(same, "Luigi variant", "Luigi variants").c_str());
     }
 
     for (const JAudioJob& job : jobs)
@@ -517,7 +528,13 @@ int RipJAudioGame(const std::string& input, const fs::path& out_dir, const ntdli
     const std::string game_name = o.game_name.empty() ? game.Title() : o.game_name;
     const Tags common = xsflib::cli::RipTags(o, game_name, "wsf", "game");
     std::string error;
-    const auto lib = rip::BuildJAudioLibrary(game, *profile, paths, common, &error);
+    const auto build_library = [&]
+    {
+        const xsflib::cli::ProgressTicker stage = StartStage(kBuildingLibrary);
+
+        return rip::BuildJAudioLibrary(game, *profile, paths, common, &error);
+    };
+    const std::optional<std::vector<uint8_t>> lib = build_library();
     if (!lib)
     {
         std::fprintf(stderr, "error: %s\n", error.c_str());

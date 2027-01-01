@@ -12,6 +12,8 @@ emulated DSP, and the mixing, filtering and resampling therefore match the game.
   rip is therefore exact.
 - **Archive mode** works with any sound archive. WSF's model of the sound player in the SDK plays the archive.
 
+## Supported games
+
 `docs/wsf.md` specifies the format. Version 1 supports game mode for Wii Sports and Wii Play (both USA, revision 1), and
 for WarioWare: Smooth Moves, Mario Kart Wii, Wii Music and Animal Crossing: City Folk (all USA). Other games, most
 WiiWare games and loose sound archives are ripped in archive mode. Another release of one of these games gets game mode
@@ -134,14 +136,31 @@ Susume! Honō no Bōkendan). `wsfrip` rips their music from the unpacked title: 
 of the 47 songs of each Pokémon game. The 47th never sounds. Their sound effects aren't ripped yet. Archive mode doesn't
 play SSD, and `wsfrip` stops with an error for any other SSD title. Players of WSF 1.13.0 and older refuse these rips.
 
-## Tools
+## Ripping a game
 
-| Tool | Description |
-|---|---|
-| `wsfrip [options] <input>...` | Rips each input into a `.wsflib` and a `.miniwsf` per sequence, or per piece for music that a game plays as several sequences together. The output goes in a folder next to the input. The folder has the input's name with `_wsf` added. Each sound archive of a game gets a separate folder with the archive's name. Where two archives of the game have the same name, the names of the folders above them are added. A `.wsflib` that differs from one of the same name in the folder gets the next free name, such as `<name>_2.wsflib`, and the rips already in the folder still play. To replace earlier rips, rip into an empty folder. An input is a Wii disc image, an extracted disc, an unpacked title (a WiiWare game or a channel) or a sound archive (`.brsar`). `wsfrip` also finds the sound archives inside a game's CRI CPK archives (`.cpk`). An extracted disc is a folder with `sys/main.dol` and `files/`, either directly or in a `DATA` folder. Dolphin and Wiimm's tools extract discs in these layouts. An unpacked title is a folder with the title's TMD (`.tmd`) and its decrypted contents (`.app`). A sound archive requires the `main.dol` of its game: `wsfrip` reads AX's microcode and the build of the sound library from it. Give the `main.dol` with the archive or with `--microcode`, or put it in the archive's folder. A WiiWare game or a channel has no `main.dol`, and its main program takes that role. `--microcode` takes the game's unpacked title or extracted disc, and a main program as the title stores it, compressed or not. `--list` lists a game's sound archives, or a JAudio game's sounds (with a JAudio2 game's sections). `--mode game\|archive` chooses the mode. `--archive`, `--only` and `--bgm` choose what to rip. In archive mode, `--tracks`, `--tempo` and `--var` rip each sequence in an arrangement that a game can play it in: some of its tracks, another tempo, or variables set. `--suffix` adds a text to the titles and file names of the rips. Each arrangement of a sound then rips as a separate file. Sequences that make no sound, such as placeholders and those that only set values for the game, are listed and skipped. `--help` shows the rest. |
-| `wsfplay [options] <file>...` | Renders each `.miniwsf` to a WAV file next to it at 32,000 Hz, as a soundtrack album plays it: from the first sound, after 0.5 s of silence, for the length and fade in the file's tags, with 1 s of silence after it. `--keep-opening`, `--start-silence`, `--end-silence`, `--loops`, `--loop-fade`, `--one-pass-over`, `--ignore-tags` and `--keep-ending` change that, and `--raw` plays the file as it is, with no skip and no added silence. `-o FILE` writes FILE instead, and its extension selects WAV or FLAC. `--length` and `--fade` override the tags. `--fade-exponent P` sets the curve of the fade, from 0.5 to 4: 1 fades linearly, and the default, 2, fades with the square of the time left in the fade, as most soundtrack albums do. `--info` shows a file's tags and libraries. `--help` shows the rest. |
-| `plugins/foobar2000` | foobar2000 input component: `foo_input_wsf.component` for macOS and `foo_input_wsf.dll` for Windows. Both are built with the foobar2000 SDK (see its [README](plugins/foobar2000/README.md)). |
-| `plugins/xmplay` | XMPlay input plugin: `xmp-wsf.dll`, a 32-bit DLL for XMPlay on Windows, built with clang-cl and the XMPlay plugin SDK. See its [README](plugins/xmplay/README.md). |
+```
+wsfrip [options] <input>...
+```
+
+`wsfrip` rips each input into a `.wsflib` and a `.miniwsf` per sequence, or per piece for music that a game plays as
+several sequences together. The output goes in a folder next to the input. The folder has the input's name with `_wsf`
+added. Each sound archive of a game gets a separate folder with the archive's name. Where two archives of the game have
+the same name, the names of the folders above them are added. A `.wsflib` that differs from one of the same name in the
+folder gets the next free name, such as `<name>_2.wsflib`, and the rips already in the folder still play. To replace
+earlier rips, rip into an empty folder. An input is a Wii disc image, an extracted disc, an unpacked title (a WiiWare
+game or a channel) or a sound archive (`.brsar`). `wsfrip` also finds the sound archives inside a game's CRI CPK
+archives (`.cpk`). An extracted disc is a folder with `sys/main.dol` and `files/`, either directly or in a `DATA`
+folder. Dolphin and Wiimm's tools extract discs in these layouts. An unpacked title is a folder with the title's TMD
+(`.tmd`) and its decrypted contents (`.app`). A sound archive requires the `main.dol` of its game: `wsfrip` reads AX's
+microcode and the build of the sound library from it. Give the `main.dol` with the archive or with `--microcode`, or put
+it in the archive's folder. A WiiWare game or a channel has no `main.dol`, and its main program takes that role.
+`--microcode` takes the game's unpacked title or extracted disc, and a main program as the title stores it, compressed
+or not. `--list` lists a game's sound archives, or a JAudio game's sounds (with a JAudio2 game's sections).
+`--mode game|archive` chooses the mode. `--archive`, `--only` and `--bgm` choose what to rip. In archive mode,
+`--tracks`, `--tempo` and `--var` rip each sequence in an arrangement that a game can play it in: some of its tracks,
+another tempo, or variables set. `--suffix` adds a text to the titles and file names of the rips. Each arrangement of a
+sound then rips as a separate file. Sequences that make no sound, such as placeholders and those that only set values
+for the game, are listed and skipped. `--help` shows the rest.
 
 `wsfrip` reads disc images in every common format: ISO, NKit (`.nkit.iso`, `.nkit.gcz`), RVZ, WIA, GCZ, WBFS, CISO and
 WDF, whole or split into pieces. The game partition must be stored decrypted. NKit, RVZ and WIA images store it that
@@ -156,10 +175,6 @@ of a Wii keeps each installed title in one: `title/00010001/<ID>/content` for a 
 its NAND with Tools > Install WAD. The folder of a WiiWare game is then under `Wii/title/00010001` in Dolphin's user
 folder, and the folder of a channel under `Wii/title/00010002`. `wsfrip` reads the contents named by their index or by
 their content ID. A content that doesn't match its SHA-1 in the TMD is rejected as encrypted or damaged.
-
-Both tools accept multiple inputs and continue if one fails. A nonexistent input path stops the command before it writes
-any files. For example, `wsfrip game.rvz` writes `game_wsf/`. `wsfplay game_wsf/*/*.miniwsf` then renders every sequence
-in it. The rips of a JAudio game go in `game_wsf/` itself. `--version` shows a tool's version.
 
 ### Ripping faster
 
@@ -176,10 +191,36 @@ a JAudio game, such as Super Mario Galaxy, a sound may also play once before tha
 - `--no-length` skips the length analysis. The rips then have no length or fade tags, and a player plays each one for
   its default length. Only the sequences at a volume of 0 are skipped.
 
+A big game can take many minutes. While `wsfrip` works, it prints a line at least every 5 seconds, such as
+`  analyzed 37 of 256`.
+
 Dropping a disc image on `wsfrip` rips everything. To use these options, run `wsfrip` from a command prompt or a
 terminal:
 
     wsfrip --bgm "Super Mario Galaxy.rvz"
+
+## Playing WSF files
+
+```
+wsfplay [options] <file>...
+```
+
+`wsfplay` renders each `.miniwsf` to a WAV file next to it at 32,000 Hz, as a soundtrack album plays it: from the first
+sound, after 0.5 s of silence, for the length and fade in the file's tags, with 1 s of silence after it.
+`--keep-opening`, `--start-silence`, `--end-silence`, `--loops`, `--loop-fade`, `--one-pass-over`, `--ignore-tags` and
+`--keep-ending` change that, and `--raw` plays the file as it is, with no skip and no added silence. `-o FILE` writes
+FILE instead, and its extension selects WAV or FLAC. `--length` and `--fade` override the tags. `--fade-exponent P` sets
+the curve of the fade, from 0.5 to 4: 1 fades linearly, and the default, 2, fades with the square of the time left in
+the fade, as most soundtrack albums do. `--info` shows a file's tags and libraries. `--help` shows the rest.
+
+Both tools accept multiple inputs and continue if one fails. A nonexistent input path stops the command before it writes
+any files. For example, `wsfrip game.rvz` writes `game_wsf/`. `wsfplay game_wsf/*/*.miniwsf` then renders every sequence
+in it. The rips of a JAudio game go in `game_wsf/` itself. `--version` shows a tool's version.
+
+| Tool | Description |
+|---|---|
+| `plugins/foobar2000` | foobar2000 input component: `foo_input_wsf.component` for macOS and `foo_input_wsf.dll` for Windows. Both are built with the foobar2000 SDK (see its [README](plugins/foobar2000/README.md)). |
+| `plugins/xmplay` | XMPlay input plugin: `xmp-wsf.dll`, a 32-bit DLL for XMPlay on Windows, built with clang-cl and the XMPlay plugin SDK. See its [README](plugins/xmplay/README.md). |
 
 ### Downloads
 
@@ -227,6 +268,43 @@ ctest --test-dir build -C Release
 `CMakePresets.json` has `release` and `debug` presets for the same steps: `cmake --preset release`,
 `cmake --build --preset release` and `ctest --preset release`. The presets require CMake 3.23 or later and don't select
 clang-cl. On Windows, use the commands above.
+
+## Known limitations
+
+- Only the music of the four SSD games is ripped. Their sound effects aren't ripped yet.
+- Game mode requires a driver profile for an SSD game. Archive mode doesn't play SSD. `wsfrip` stops with an error for
+  any other SSD title.
+- Archive mode's model follows the versions of the sound library in WarioWare: Smooth Moves (2006), Wii Sports (2007),
+  Mario Kart Wii (March 2008) and Wii Music (June 2008). The model also follows the changes of the versions from
+  November 2008 and September 2009. `docs/wsf.md` lists them. A game with another version may play differently from the
+  console. The versions from June 2008 on can put biquad filters on a track's notes. Archive mode applies the library's
+  preset filters. It doesn't apply a filter that a game defines in its code. The AX microcode of some games is a version
+  that the model can't drive. Those games can only be ripped in game mode. Game mode requires a profile for the game.
+- A rip of a state plays that state from the start of the music. The game's fades from one state to another have no rip.
+  A state of a Galaxy piece that plays a sequence over a stream rips the sequence without the stream. Some states play a
+  track at a lower volume than the rip, such as the carousel of Wii Music's main menu. `docs/wsf.md` lists them.
+- A rip of one of Jungle Beat's chord effects plays it over the music of the first stage in the game's table of stages.
+  The effect starts with the keys that the game has after its start-up. In the game, the keys follow the stage, the
+  chord of the moment and the keys that came before.
+- Sounds that play until the game stops them, such as ambiences, get two loops and a fade when the ripper can find their
+  loops. Otherwise they play until their notes end, for at most ten minutes.
+- Mega Man 9 silences the music of a channel while a sound effect uses that channel. The rips play no sound effects, and
+  the music plays on.
+- Only sequences are ripped. Use tools such as vgmstream for BRSTM streams. Wave sounds, and sequences whose data the
+  game can't load, are skipped.
+- The output is the TV's stereo mix. The Wii Remote speaker's sounds and surround aren't played.
+- Effects play only for the games, releases and channels under "Supported games" above. Rips of other NintendoWare
+  games, and of the other releases of those games, have the dry mix. `wsfrip` says so.
+- On a slow computer, rips may not play in real time. That can happen in both modes, in the foobar2000 component for
+  64-bit or 32-bit foobar2000, and in the XMPlay plugin. Archive mode is the lighter mode. The XMPlay plugin and the
+  32-bit component run the emulation more slowly than the 64-bit programs.
+- Archive mode doesn't play JAudio. `wsfrip` therefore rips only the JAudio games and releases that have a profile. For
+  any other JAudio2 game or release, `wsfrip` stops with an error that says so.
+- Encrypted disc images and WADs aren't read. A title's sound archives are read from the U8 archives among its contents,
+  and from CPK archives in those. Other archives inside the U8 archives aren't read.
+- A CPK archive that lists its files by ID only, without their names, isn't read.
+- A library contains a program of at most 1 GiB. A game-mode library of a game that uses NW4R SND keeps the size of the
+  game's sound archive. Such a game with an archive over 1 GiB rips only in archive mode.
 
 ## Layout
 

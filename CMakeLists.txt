@@ -3,7 +3,7 @@
 cmake_minimum_required(VERSION 3.20)
 # Shared version for wsfrip, wsfplay, the foobar2000 component, the XMPlay plugin, Windows file properties and macOS
 # bundles (xsflib_add_version below). For a release, update it here and add notes in docs/release-notes/.
-project(wsf VERSION 1.14.0 LANGUAGES C CXX)
+project(wsf VERSION 1.14.1 LANGUAGES C CXX)
 
 # The copyright line in the version information of the programs and the plugins (xsflib_add_version).
 set(WSF_COPYRIGHT "Copyright (c) 2026 the WSF authors. MIT licence.")
@@ -123,6 +123,7 @@ add_executable(wsfrip
     src/cli/jaudio_games.h
     src/cli/ssd_titles.cpp
     src/cli/ssd_titles.h
+    src/cli/stage.h
     src/cli/wsfrip.cpp
     src/cli/wsfrip.h
 )
@@ -167,6 +168,7 @@ if (WSF_TESTS)
     # archives use ntdlib's builders (ntdlib::testing).
     xsflib_add_project_test(wsf format wsf_format)
     xsflib_add_project_test(wsf rip wsf_rip ntdlib::testing)
+    xsflib_add_project_test(wsf stage wsf_common xsflib::cli)
 
     # The tools report the version they were built as.
     foreach (tool wsfrip wsfplay)

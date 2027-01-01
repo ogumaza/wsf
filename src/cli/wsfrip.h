@@ -22,7 +22,9 @@
 #include "xsflib/rip/file_names.h"
 #include "xsflib/rip/length_tags.h"
 #include "xsflib/rip/tool.h"
+#include "xsflib/text.h"
 
+#include "cli/stage.h"
 #include "rip/profiles.h"
 #include "wsf/format.h"
 #include "wsf/models.h"
@@ -87,7 +89,7 @@ struct Options : xsflib::cli::RipOptions
             text += (i == 0 ? "" : i + 1 == given.size() ? " and " : ", ") + given[i];
         }
 
-        return given.empty() ? text : text + (given.size() == 1 ? " is" : " are");
+        return given.empty() ? text : text + xsflib::Plural(given.size(), " is", " are");
     }
 
     // Whether --tracks, --tempo or --var was given.
@@ -127,11 +129,8 @@ struct Options : xsflib::cli::RipOptions
     }
 };
 
-// A count and its noun: "1 sound", "2 sounds".
-inline std::string Counted(std::size_t count, const std::string& noun)
-{
-    return std::to_string(count) + " " + noun + (count == 1 ? "" : "s");
-}
+// The stage that reads a library's files from the game and compresses them (see StartStage).
+inline constexpr char kBuildingLibrary[] = "building the library";
 
 // Writes a rip's set into `out_dir`: the library `lib` (see xsflib::cli::WriteLibrary), then a mini for each of `jobs`
 // with the tags `tags`. Each length tag counts from the job's first sample that isn't 0
@@ -143,6 +142,8 @@ int WriteSet(const std::filesystem::path& out_dir, xsflib::rip::FileNames& names
              const std::vector<uint8_t>& lib, const std::vector<J>& jobs, const Tags& tags, const Build& build,
              const std::string& source, const std::string& skipped_text)
 {
+    const xsflib::cli::ProgressTicker stage = StartStage("writing the set");
+
     const std::optional<std::string> lib_name = xsflib::cli::WriteLibrary(out_dir, names, lib_base, lib);
     if (!lib_name)
     {
@@ -157,8 +158,8 @@ int WriteSet(const std::filesystem::path& out_dir, xsflib::rip::FileNames& names
                                               "wsf_sound", build_mini);
     if (count >= 0)
     {
-        std::fprintf(stderr, "%s: %s%s\n", source.c_str(), Counted(count, "miniwsf file").c_str(),
-                     skipped_text.c_str());
+        std::fprintf(stderr, "%s: %s%s\n", source.c_str(),
+                     xsflib::Counted(count, "miniwsf file", "miniwsf files").c_str(), skipped_text.c_str());
     }
 
     return count;

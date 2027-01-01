@@ -18,6 +18,7 @@
 #include "ntdlib/rsar/formats.h"
 #include "ntdlib/rvl/axfx/axfx.h"
 #include "ntdlib/rvl/snd/effect_setup.h"
+#include "ntdlib/rvl/snd/game_effects.h"
 
 #include "wsf/models.h"
 
@@ -111,8 +112,9 @@ struct EffectProfile
     // DeriveEffectProfile). Empty in a profile that no other release takes.
     std::string game_id = {};
 
-    // The effects for the sounds of the archive whose file name, in lower case, is `name`.
-    nw4r::ArchiveEffects (*effects)(const std::string& name, const ntdlib::rsar::SoundArchive& archive);
+    // The main.dol of the profile that a derived profile comes from (see FindEffectProfile), or nothing. Its effects
+    // serve a release whose main.dol ntdlib doesn't list (see EffectsOf).
+    std::string source_dol_sha1 = {};
 
     axfx::Build axfx_build; // the build of AXFX that the game links, for the player's models of the effects
     uint32_t ax_register_callback, ax_manager, append_effect, clear_effect;
@@ -140,6 +142,10 @@ std::optional<EffectProfile> FindEffectProfile(std::span<const uint8_t> dol, con
 // way. The nearest of the functions and anchors that matched once places a function that matches in several places.
 // Returns the profile with the addresses found, or nothing if `source` has no signatures or a function isn't there.
 std::optional<EffectProfile> DeriveEffectProfile(const EffectProfile& source, std::span<const uint8_t> dol);
+
+// The effects for the sounds of each archive of the game with the effect profile `profile`: those that ntdlib's
+// GameEffectsOf gives its main.dol, or else those of the main.dol that a derived profile comes from.
+nw4r::GameEffects EffectsOf(const EffectProfile& profile);
 
 // The effects of the game with the effect profile `profile` for `archive`. The archive's file name in `archive_path`
 // picks them. Empty for a game without an effect profile, and for an archive that the game plays without effects.

@@ -24,7 +24,9 @@
 #include "xsflib/rip/file_names.h"
 #include "xsflib/rip/length.h"
 #include "xsflib/rip/tool.h"
+#include "xsflib/text.h"
 
+#include "cli/stage.h"
 #include "cli/wsfrip.h"
 #include "rip/ssd.h"
 #include "rip/ssd_analysis.h"
@@ -68,7 +70,7 @@ std::vector<SsdJob> SelectSongs(const std::vector<ntdlib::dse::NamedFile>& files
 void ListSongs(const std::vector<ntdlib::dse::NamedFile>& files, const std::vector<SsdJob>& songs,
                const rip::SsdProfile* profile)
 {
-    std::fprintf(stderr, "%s of SSD:\n", Counted(songs.size(), "song").c_str());
+    std::fprintf(stderr, "%s of SSD:\n", xsflib::Counted(songs.size(), "song", "songs").c_str());
     for (const SsdJob& job : songs)
     {
         std::string banks;
@@ -151,6 +153,7 @@ std::optional<int> RipSsdTitle(const std::string& input, const fs::path& out_dir
     rip::SsdFiles found;
     try
     {
+        const xsflib::cli::ProgressTicker stage = StartStage("looking for SSD's songs");
         rip::FindSsdFiles(title, found);
     }
     catch (const xsflib::FormatError& e)
@@ -213,8 +216,13 @@ std::optional<int> RipSsdTitle(const std::string& input, const fs::path& out_dir
     std::string error;
     const std::string game_name = o.game_name.empty() ? title.Title() : o.game_name;
     const Tags common = xsflib::cli::RipTags(o, game_name, "wsf", "game");
-    const std::optional<std::vector<uint8_t>> lib =
-        rip::BuildSsdLibrary(title, *profile, found.files, sets, common, &error);
+    const auto build_library = [&]
+    {
+        const xsflib::cli::ProgressTicker stage = StartStage(kBuildingLibrary);
+
+        return rip::BuildSsdLibrary(title, *profile, found.files, sets, common, &error);
+    };
+    const std::optional<std::vector<uint8_t>> lib = build_library();
     if (!lib)
     {
         std::fprintf(stderr, "error: %s\n", error.c_str());
